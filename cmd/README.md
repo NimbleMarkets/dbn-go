@@ -6,6 +6,7 @@ It includes:
  * [`dbn-go-file`](#dbn-go-file): a CLI to process DBN files
  * [`dbn-go-hist`](#dbn-go-hist): a CLI to use the Historical API
  * [`dbn-go-live`](#dbn-go-live): a simple Live API feed handler
+ * [`dbn-go-live-server`](#dbn-go-live-server): a local Live API server that replays DBN files
  * [`dbn-go-slurp-docs`](#dbn-go-slurp-docs): a tool to scrape Databento docs for offline use
  * [`dbn-go-tui`](#dbn-go-tui): a TUI for your Databento account
 
@@ -229,6 +230,104 @@ $ docker run -it --rm \
     ghcr.io/nimblemarkets/dbn-go:0.12.0 \
     /usr/local/bin/dbn-go-live -d EQUS.MINI -s ohlcv-1h -o /dbn/foo.dbn -v QQQ SPY
 ```
+
+----
+
+## `dbn-go-live-server`
+
+`dbn-go-live-server` is a local server that speaks the Databento Live (LSG) wire protocol.  It has two subcommands:
+ * `replay` ( also the default when invoked without a subcommand): replays one or more DBN files on disk with configurable pacing, clock, and timestamp remapping.
+ * `stream`: fans out a live DBN stream (from stdin `-`, a named pipe/FIFO, or files) to connected clients.  In Go code, [`dbn_live.StreamServer`](https://pkg.go.dev/github.com/NimbleMarkets/dbn-go/live#StreamServer) can also be fed directly from a message bus or a [`dbn.RecordSource`](https://pkg.go.dev/github.com/NimbleMarkets/dbn-go#RecordSource) via `Publish` and `IngestSource`.
+
+Point any Live client at it, such as `dbn-go-live`, `dbn_live.LiveClient`, or Databento's official Python, Rust, and C++ clients, to test your code without a real gateway.  It does not need a Databento account and does not incur billing.
+
+Files and streams can be plain or zstd-compressed DBN (v1, v2, or v3; v1 files with instrument definitions are rejected).  The server always sends DBN v3.
+
+In `replay` mode, each file must hold a single schema; records from many files and subscriptions are merged by timestamp.  Files with a mixed schema, such as anything recorded from the Live API (including `dbn-go-live -o out.dbn` output), are not routable in `replay` mode (split them by schema first, or serve them with `dbn-go-live-server stream`, which routes by record `RType` and resolves in-band `SymbolMappingMsg` records).
+
+```
+$ dbn-go-live-server --help
+dbn-go-live-server speaks Databento's Live (LSG) wire protocol to replay DBN files ('replay') or fan out a live DBN stream ('stream'). Running without a subcommand defaults to 'replay'.
+
+Usage:
+  dbn-go-live-server [command] [flags] [file-or-glob ...]
+  dbn-go-live-server [command]
+
+Available Commands:
+  completion  Generate the autocompletion script for the specified shell
+  help        Help about any command
+  replay      Replay one or more DBN files with configurable pacing, clock, and timestamp remapping
+  stream      Fan out a live DBN stream (from stdin '-', a named pipe, or files) to connected clients
+
+Flags:
+  -k, --api-key string             Require this API key (default: accept any well-formed key)
+      --at-end string              When the data runs out: 'hold', 'loop', or 'close' (default "hold")
+      --clock string               Playback clock: 'shared' (one clock for all clients) or 'session' (one per connection) (default "shared")
+  -f, --file stringArray           DBN file or glob to replay (multiple allowed; positional args also accepted)
+  -h, --help                       help for dbn-go-live-server
+  -l, --listen string              Address to listen on (default "127.0.0.1:13000")
+  -r, --rate float                 Playback rate relative to recorded time; 0 is as fast as possible (and forces --clock session) (default 1)
+      --remap string               Timestamp remapping: 'none', 'today', or a duration such as '-72h' (default "none")
+      --slow-reader-lag duration   Lag after which a client is treated as a slow reader (default 5s)
+      --start string               Playback start: 'now', or an ISO 8601 timestamp (default: first record)
+  -v, --verbose                    Verbose logging
+      --version                    version for dbn-go-live-server
+```
+
+Replay a file, then read it with `dbn-go-live` from another terminal:
+```
+$ dbn-go-live-server replay -f tests/data/test_data.mbp-1.v3.dbn.zst
+$ dbn-go-live -g 127.0.0.1 -p 13000 -d GLBX.MDP3 -s mbp-1 -o foo.dbn ESH1
+```
+
+Or stream a DBN feed from stdin (or a named pipe):
+```
+$ dbn-go-live-server stream -z --at-end close < tests/data/test_data.mbp-1.v3.dbn.zst &
+$ dbn-go-live -g 127.0.0.1 -p 13000 -d GLBX.MDP3 -s mbp-1 -o foo.dbn ESH1
+```
+
+`stream` listens as soon as it starts, before its input has produced anything, so a client can connect and subscribe first and wait.  Its symbols are resolved when the stream's metadata arrives.  With `--wait-for-client` (the default), no records are consumed until the first client has started its session.
+
+Clients subscribe by dataset, schema, and symbols, which the server resolves with the symbol mappings in the files.  Unknown symbols and schemas with no files are reported as the real gateway reports them.  Subscriptions and unsubscriptions made before or after the session starts (including `ALL_SYMBOLS` and multi-part `is_last=0` requests) are supported.
+
+### Authentication
+
+Without `--api-key`, the server accepts any well-formed CRAM reply, so any API key works.  With `--api-key`, which must be 32 characters like a real key, it checks the reply exactly as the real gateway does.  A dataset with no matching files is rejected as an authentication failure.  The key is checked before the dataset, so a bad key on an unknown dataset reports `Authentication failed.`  A client that has not authenticated within 30 seconds is disconnected.
+
+Only the DBN encoding is served.  Authentication requests for the JSON or CSV encodings are rejected.
+
+### Time Control
+
+Four flags control playback.  `--rate` changes only the pacing, never the timestamp values.
+
+| Flag | Values | Meaning |
+|---|---|---|
+| `--rate` | `1` (default), a positive number, or `0` | Playback speed relative to recorded time.  `0` is as fast as the client reads, and forces `--clock session`. |
+| `--start` | first record (default), an ISO 8601 timestamp, or `now` | Where playback begins.  `now` is the current UTC time of day on the first recorded UTC day. |
+| `--remap` | `none` (default), `today`, or a duration such as `-72h` | How timestamps are rewritten on the wire.  `today` moves the first recorded UTC day to today, keeping the time of day; a duration shifts by a fixed amount. |
+| `--clock` | `shared` (default) or `session` | `shared`: one clock starts when the server launches and clients join wherever it is, like the real gateway.  `session`: each connection plays from `--start`. |
+| `--at-end` | `hold` (default), `loop`, or `close` | What happens when the data runs out. |
+
+There are two typical combinations:
+
+ * *It's live right now*: `--start now --remap today --rate 1`.  Clients see the recorded session's current time of day, dated today, advancing in real time.
+ * *Fast, exact test replay*: `--rate 0 --remap none`.  Each client gets all of the data as fast as it reads.  The same files and flags yield byte-identical DBN metadata and records on every run; session IDs, CRAM challenges, and heartbeats are excluded.
+
+Details:
+
+ * There is one timeline per dataset, spanning all of its files.  Gaps, such as overnight or between files, are played in real time rather than skipped.  With multi-day data, `--start now` and `--remap today` use the first recorded day.
+ * `--remap` shifts absolute event timestamps: header `ts_event`, `ts_recv`, `ts_ref`, imbalance `auction_time`, symbol-mapping `start_ts` and `end_ts`, and the metadata `start`.  It does not shift `ts_in_delta`, instrument `expiration` and `activation`, or timestamps that are `0` or undefined.
+ * `--at-end hold` keeps sessions open, sending only heartbeats, like a quiet real gateway.  `loop` restarts the data, adding the timeline's length (rounded up to whole days) to the offset on each lap so timestamps never go backwards.  `close` sends a system message that the replay finished and then closes the connection; a real gateway never does this on its own.  Under `--clock session`, `--at-end` applies to each session separately.
+ * A client that falls more than `--slow-reader-lag` behind receives a slow-reader warning system message, and the feed is not paused for other clients.  With `slow_reader_behavior=skip`, the server may drop records for that client.  With `--rate 0` there is no slow-reader handling, since the client sets the pace.
+
+Using it for a quick test replay, such as in a script:
+```
+$ dbn-go-live-server -f 'tests/data/*.mbp-1.v3.dbn.zst' --rate 0 --remap none --at-end close -l 127.0.0.1:13999 &
+$ dbn-go-live -g 127.0.0.1 -p 13999 -d GLBX.MDP3 -s mbp-1 -o out.dbn ESH1
+```
+You can see this exercised in [this script file](../tests/exercise_dbn-go-live-server.sh).
+
+The server listens on `127.0.0.1` by default.  Inside a Docker container, listen on all interfaces with `--listen 0.0.0.0:13000` so that clients outside the container can reach it.
 
 ----
 

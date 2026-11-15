@@ -1,5 +1,15 @@
 # CHANGELOG
 
+## Unreleased
+
+ * Add `dbn-go-live-server`, a local server that speaks the Databento Live (LSG) wire protocol with `replay` and `stream` subcommands, for testing Live clients without the real gateway (#11, #30, thanks @mfelker). It serves DBN v3 only: `replay` merges multiple files and subscriptions by timestamp with `--rate`, `--start`, `--remap`, `--clock`, and `--at-end` playback controls, while `stream` fans out live DBN data from stdin (`-`), named pipes, or files (including `Schema_Mixed` live captures with in-band `SymbolMappingMsg` records). It is included in the release archives, Homebrew formula, and Docker image. See [`cmd/README.md`](cmd/README.md#dbn-go-live-server).
+ * Add the public `TemporalMerger`, a k-way merge of DBN record streams ordered by `ts_recv` (or header `ts_event` for schemas without it), with ties going to the stream added first. Streams can be added while a merge is in progress. `Add` rejects a nil stream with `ErrNilRecordSource`.
+ * Add raw-record helpers: `RecordIndexTs`, `ShiftRecordTimestamps`, `UpgradeRecordToV3`, `DbnScanner.LastRecordV3`, `AppendRecord`, and `SymbolMappingMsgV2.AppendRaw`. Add `ErrUnsupportedV1Definition`, returned by `UpgradeRecordToV3` and `DbnScanner.LastRecordV3` for V1 instrument definitions, which are not supported.
+ * live: Add server-side control messages: `ParseAuthenticationRequestMsg`, `ParseSubscriptionRequestMsg`, `ParseUnsubscriptionRequestMsg`, and `ParseSessionStartMsg`; `Encode` for `GreetingMsg`, `ChallengeRequestMsg`, and `AuthenticationResponseMsg`; and `VerifyCramReply` (#30, thanks @mfelker). `SubscriptionRequestMsg` gains `ID` and `Partial` for subscriptions whose symbol lists span several messages.
+ * live: Control-message parsing tolerates CRLF line endings, and `NewAuthenticationRequestMsg` sets `SlowReaderBehavior` to its default, `warn`.
+ * live: Add `Server`/`ServerConfig` (file replay) and `StreamServer`/`StreamConfig` (live stream and message-bus fan-out via `Publish`, `IngestReader`, and `IngestSource`), including pre-start and mid-session subscribe/unsubscribe (`is_last=0` chunk assembly and `ALL_SYMBOLS`), plus the `ParseStartSpec`, `ParseRemapSpec`, `ParseClockMode`, and `ParseAtEnd` helpers behind `dbn-go-live-server` (#11, #30, thanks @mfelker).
+ * Fix `STypeFromString` to accept `nasdaq_symbol` and `cms_symbol` so `SType` values round-trip through `String()` (#30, thanks @mfelker).
+
 ## v0.12.0 (2026-11-30)
 
 This release makes dbn-go safer to point at files and services you don't control, and makes the MCP data cache dependable across upgrades. Thanks to external contributors Ilya Lavrenov (@ilyalavrenov) and Marcus Felker (@mfelker), it also adds mid-session unsubscribe for live feeds, a batch job downloader, download cancellation in the TUI, and build details in `--version`.

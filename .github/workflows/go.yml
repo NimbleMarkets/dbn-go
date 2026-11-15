@@ -34,6 +34,13 @@ jobs:
         go test -v ./...
         go -C ./cmd/dbn-go-mcp-data test -v ./...
 
+    - name: Live Server Exercise
+      run: |
+        go build -o bin/dbn-go-file ./cmd/dbn-go-file
+        go build -o bin/dbn-go-live ./cmd/dbn-go-live
+        go build -o bin/dbn-go-live-server ./cmd/dbn-go-live-server
+        ./tests/exercise_dbn-go-live-server.sh > /dev/null
+
     - name: Integration Tests
       if: ${{ env.DATABENTO_API_KEY != '' }}
       env:

@@ -46,6 +46,7 @@ tasks:
       - go-test
       - test-dbn-go-file
       - test-dbn-go-hist
+      - test-dbn-go-live-server
 
   test-files:
     desc: 'Test datafiles through dbn-go-file'
@@ -64,7 +65,7 @@ tasks:
   clean:
     desc: 'Clean all'
     cmds:
-      - rm -f bin/dbn-go-file bin/dbn-go-hist bin/dbn-go-live bin/dbn-go-mcp-meta bin/dbn-go-mcp-data bin/dbn-go-tui bin/dbn-go-slurp-docs
+      - rm -f bin/dbn-go-file bin/dbn-go-hist bin/dbn-go-live bin/dbn-go-live-server bin/dbn-go-mcp-meta bin/dbn-go-mcp-data bin/dbn-go-tui bin/dbn-go-slurp-docs
 
   docker-build:
     desc: 'Docker build'
@@ -161,7 +162,7 @@ tasks:
       - task fmt-check go-tidy-check go-verify test-race vet cross-windows staticcheck vulncheck
       # A preceding workspace build may have the same sources and version.
       - task --force build
-      - task test-mcp docs-check
+      - task test-mcp docs-check test-dbn-go-live-server
 
   go-update:
     desc: 'Update Go dependencies'
@@ -193,6 +194,7 @@ tasks:
       - build-dbn-go-file
       - build-dbn-go-hist
       - build-dbn-go-live
+      - build-dbn-go-live-server
       - build-dbn-go-mcp-meta
       - build-dbn-go-mcp-data
       - build-dbn-go-tui
@@ -280,6 +282,25 @@ tasks:
     cmds:
       - go build -o bin/dbn-go-live ./cmd/dbn-go-live
 
+  build-dbn-go-live-server:
+    desc: 'Build dbn-go-live-server'
+    deps: [go-tidy]
+    sources:
+      - ./*.go
+      - live/*.go
+      - internal/version/*.go
+      - cmd/dbn-go-live-server/*.go
+    generates:
+      - bin/dbn-go-live-server
+    cmds:
+      - go build -o bin/dbn-go-live-server ./cmd/dbn-go-live-server
+
+  test-dbn-go-live-server:
+    desc: 'Test dbn-go-live-server against dbn-go-live'
+    deps: [build-dbn-go-file, build-dbn-go-live, build-dbn-go-live-server]
+    cmds:
+      - DBN_GO_FILE=./bin/dbn-go-file DBN_GO_LIVE=./bin/dbn-go-live DBN_GO_LIVE_SERVER=./bin/dbn-go-live-server ./tests/exercise_dbn-go-live-server.sh
+
   build-dbn-go-mcp-meta:
     desc: 'Build dbn-go-mcp-meta'
     deps: [go-tidy]
@@ -340,6 +361,7 @@ tasks:
       - cmd/dbn-go-file/*.go
       - cmd/dbn-go-hist/*.go
       - cmd/dbn-go-live/*.go
+      - cmd/dbn-go-live-server/*.go
       - cmd/dbn-go-mcp-meta/*.go
       - cmd/dbn-go-mcp-data/**/*.go
       - cmd/dbn-go-tui/*.go

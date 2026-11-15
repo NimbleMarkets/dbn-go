@@ -9,8 +9,8 @@ This document provides essential context for AI agents working on the `dbn-go` p
 Key capabilities:
 - DBN file reading/writing (binary and JSON formats)
 - Historical API client (`hist/`)
-- Live API client (`live/`)
-- 6 CLI tools for file processing, API interaction, TUI, docs scraping, and MCP server
+- Live API client and replay server (`live/`)
+- CLI tools for file processing, API interaction, live replay server, TUI, docs scraping, and MCP servers
 
 ## Project Structure
 
@@ -18,11 +18,12 @@ Key capabilities:
 .
 ├── *.go                    # Core library: structs, consts, scanners, metadata
 ├── hist/                   # Historical API client
-├── live/                   # Live API client  
+├── live/                   # Live API client and replay server
 ├── cmd/                    # CLI tools
 │   ├── dbn-go-file/        # DBN file processing (parquet, split, etc.)
 │   ├── dbn-go-hist/        # Historical API CLI
 │   ├── dbn-go-live/        # Live feed handler
+│   ├── dbn-go-live-server/ # Local Live gateway replaying DBN files
 │   ├── dbn-go-mcp/         # MCP (Model Context Protocol) server
 │   ├── dbn-go-slurp-docs/  # Databento docs scraper
 │   └── dbn-go-tui/         # Terminal UI for Databento account
