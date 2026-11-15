@@ -4,7 +4,10 @@ package dbn_live
 
 import (
 	"bytes"
+	"crypto/subtle"
+	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -25,12 +28,7 @@ func validateControlValue(name string, value string) error {
 // The format is: "k1=v1|k2=v2|k3=v3\n"
 func parseControlMessage(b []byte) map[string]string {
 	m := make(map[string]string)
-	if len(b) == 0 {
-		return m
-	}
-	if b[len(b)-1] == '\n' {
-		b = b[:len(b)-1]
-	}
+	b = bytes.TrimRight(b, "\r\n") // tolerate CRLF line endings
 	if len(b) == 0 {
 		return m
 	}
@@ -63,6 +61,11 @@ func NewGreetingMsgFromBytes(b []byte) *GreetingMsg {
 	return &GreetingMsg{LsgVersion: version}
 }
 
+// Encode converts GreetingMsg to its line protocol representation.
+func (m *GreetingMsg) Encode() []byte {
+	return fmt.Appendf(nil, "lsg_version=%s\n", m.LsgVersion)
+}
+
 // ChallengeRequestMsg is sent by the gateway upon connection.
 type ChallengeRequestMsg struct {
 	Cram string // key: cram
@@ -77,6 +80,11 @@ func NewChallengeRequestMsgFromBytes(b []byte) *ChallengeRequestMsg {
 		return nil // required
 	}
 	return &ChallengeRequestMsg{Cram: cram}
+}
+
+// Encode converts ChallengeRequestMsg to its line protocol representation.
+func (m *ChallengeRequestMsg) Encode() []byte {
+	return fmt.Appendf(nil, "cram=%s\n", m.Cram)
 }
 
 // AuthenticationResponseMsg is an authentication response is sent by the gateway after a valid
@@ -103,6 +111,20 @@ func NewAuthenticationResponseMsgFromBytes(b []byte) *AuthenticationResponseMsg 
 	}
 }
 
+// controlValueReplacer blanks the characters that would end a control message
+// value or line early.
+var controlValueReplacer = strings.NewReplacer("|", " ", "\n", " ", "\r", " ")
+
+// Encode converts AuthenticationResponseMsg to its line protocol representation.
+// A Success of "1" yields a session_id; anything else yields an error.
+// Any '|', '\n' or '\r' in the values is replaced by a space.
+func (m *AuthenticationResponseMsg) Encode() []byte {
+	if m.Success == "1" {
+		return fmt.Appendf(nil, "success=1|session_id=%s\n", controlValueReplacer.Replace(m.SessionID))
+	}
+	return fmt.Appendf(nil, "success=0|error=%s\n", controlValueReplacer.Replace(m.Error))
+}
+
 // AuthenticationRequestMsg is an authentication request is sent to the gateway after a challenge response is received.
 // This is required to authenticate a user.
 // https://databento.com/docs/api-reference-live/client-control-messages/authentication-request
@@ -123,8 +145,9 @@ type AuthenticationRequestMsg struct {
 // Returns nil if required fields are missing.
 func NewAuthenticationRequestMsg() AuthenticationRequestMsg {
 	return AuthenticationRequestMsg{
-		Encoding: dbn.Encoding_Dbn,
-		Client:   "dbn-go_" + version.Get(),
+		Encoding:           dbn.Encoding_Dbn,
+		Client:             "dbn-go_" + version.Get(),
+		SlowReaderBehavior: defaultGatewaySlowReaderBehavior,
 	}
 }
 
@@ -167,13 +190,85 @@ func (m *AuthenticationRequestMsg) Encode() []byte {
 	return b
 }
 
+// ParseAuthenticationRequestMsg parses a client's authentication request.
+// The "auth" and "dataset" keys are required; absent optional keys take the
+// same defaults as NewAuthenticationRequestMsg.
+func ParseAuthenticationRequestMsg(b []byte) (*AuthenticationRequestMsg, error) {
+	m := parseControlMessage(b)
+	msg := NewAuthenticationRequestMsg()
+
+	var ok bool
+	if msg.Auth, ok = m["auth"]; !ok {
+		return nil, errors.New("authentication request missing required key: auth")
+	}
+	if msg.Dataset, ok = m["dataset"]; !ok {
+		return nil, errors.New("authentication request missing required key: dataset")
+	}
+	if v, ok := m["client"]; ok {
+		msg.Client = v
+	}
+
+	var err error
+	if v, ok := m["encoding"]; ok {
+		if msg.Encoding, err = dbn.EncodingFromString(v); err != nil {
+			return nil, err
+		}
+	}
+	if v, ok := m["compression"]; ok {
+		if msg.Compression, err = dbn.CompressionFromString(v); err != nil {
+			return nil, err
+		}
+	}
+	if v, ok := m["slow_reader_behavior"]; ok {
+		if msg.SlowReaderBehavior, err = dbn.SlowReaderBehaviorFromString(v); err != nil {
+			return nil, err
+		}
+	}
+	for _, f := range []struct {
+		key string
+		dst *bool
+	}{
+		{"ts_out", &msg.TsOut},
+		{"pretty_px", &msg.PrettyPx},
+		{"pretty_ts", &msg.PrettyTs},
+	} {
+		if v, ok := m[f.key]; ok {
+			if *f.dst, err = parseControlBool(f.key, v); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if v, ok := m["heartbeat_interval_s"]; ok {
+		n, err := strconv.ParseUint(v, 10, 32)
+		if err != nil {
+			return nil, fmt.Errorf("invalid heartbeat_interval_s '%s': %w", v, err)
+		}
+		msg.HeartbeatIntervalS = uint32(n)
+	}
+	return &msg, nil
+}
+
+// parseControlBool parses a control message boolean: "0" or "1",
+// also tolerating "true" or "false" in any case.
+func parseControlBool(key, v string) (bool, error) {
+	switch strings.ToLower(v) {
+	case "0", "false":
+		return false, nil
+	case "1", "true":
+		return true, nil
+	default:
+		return false, fmt.Errorf("invalid %s '%s': must be 0 or 1", key, v)
+	}
+}
+
 // A subscription request is sent to the gateway upon request from the client.
 type SubscriptionRequestMsg struct {
 	Schema   string    // key: schema
 	StypeIn  dbn.SType // key: stype_in
 	Symbols  []string  // key: symbols (comma separated)
-	Start    time.Time // key: time (nanoseconds since epoch)
+	Start    time.Time // key: start (nanoseconds since epoch)
 	Snapshot bool      // key: snapshot (int)
+	ID       uint32    // key: id, optional; encoded only when nonzero
 	Partial  bool      // inverse of key is_last; encoded as "is_last=0" only when true
 }
 
@@ -186,6 +281,9 @@ func (m *SubscriptionRequestMsg) Encode() []byte {
 	}
 	if m.Snapshot {
 		b = append(b, "|snapshot=1"...)
+	}
+	if m.ID != 0 {
+		b = fmt.Appendf(b, "|id=%d", m.ID)
 	}
 	if m.Partial {
 		b = append(b, "|is_last=0"...)
@@ -202,6 +300,84 @@ func (m *SubscriptionRequestMsg) Encode() []byte {
 	}
 	b = append(b, '\n')
 	return b
+}
+
+// parseSubCommon extracts the shared schema, stype_in, symbols, and is_last
+// fields from a subscription or unsubscription control message map.
+func parseSubCommon(m map[string]string, kind string) (schema string, stypeIn dbn.SType, symbols []string, partial bool, err error) {
+	var ok bool
+	if schema, ok = m["schema"]; !ok {
+		return "", 0, nil, false, fmt.Errorf("%s request missing required key: schema", kind)
+	}
+	stypeStr, ok := m["stype_in"]
+	if !ok {
+		return "", 0, nil, false, fmt.Errorf("%s request missing required key: stype_in", kind)
+	}
+	if stypeIn, err = dbn.STypeFromString(stypeStr); err != nil {
+		return "", 0, nil, false, err
+	}
+	symStr, ok := m["symbols"]
+	if !ok {
+		return "", 0, nil, false, fmt.Errorf("%s request missing required key: symbols", kind)
+	}
+	for _, sym := range strings.Split(symStr, ",") {
+		if sym != "" {
+			symbols = append(symbols, sym)
+		}
+	}
+	if len(symbols) == 0 {
+		return "", 0, nil, false, fmt.Errorf("%s request has empty symbols", kind)
+	}
+	if v, ok := m["is_last"]; ok {
+		isLast, err := parseControlBool("is_last", v)
+		if err != nil {
+			return "", 0, nil, false, err
+		}
+		partial = !isLast
+	}
+	return schema, stypeIn, symbols, partial, nil
+}
+
+// ParseSubscriptionRequestMsg parses a client's subscription request.
+// The "schema", "stype_in" and "symbols" keys are required.
+// "start" is nanoseconds since the epoch, or empty or absent.
+func ParseSubscriptionRequestMsg(b []byte) (*SubscriptionRequestMsg, error) {
+	first, _, _ := bytes.Cut(bytes.TrimRight(b, "\r\n"), []byte{'|'})
+	if bytes.IndexByte(first, '=') == -1 {
+		return nil, errors.New("subscription request missing required key: schema")
+	}
+	m := parseControlMessage(b)
+	schema, stypeIn, symbols, partial, err := parseSubCommon(m, "subscription")
+	if err != nil {
+		return nil, err
+	}
+	msg := &SubscriptionRequestMsg{
+		Schema:  schema,
+		StypeIn: stypeIn,
+		Symbols: symbols,
+		Partial: partial,
+	}
+
+	if v := m["start"]; v != "" {
+		ns, err := strconv.ParseInt(v, 10, 64)
+		if err != nil {
+			return nil, fmt.Errorf("invalid start '%s': %w", v, err)
+		}
+		msg.Start = time.Unix(0, ns).UTC()
+	}
+	if v, ok := m["snapshot"]; ok {
+		if msg.Snapshot, err = parseControlBool("snapshot", v); err != nil {
+			return nil, err
+		}
+	}
+	if v, ok := m["id"]; ok {
+		n, err := strconv.ParseUint(v, 10, 32)
+		if err != nil {
+			return nil, fmt.Errorf("invalid id '%s': %w", v, err)
+		}
+		msg.ID = uint32(n)
+	}
+	return msg, nil
 }
 
 // MaxSymbolsPerControlMessage is the most symbols LiveClient puts in one
@@ -248,6 +424,27 @@ func (m *UnsubscriptionRequestMsg) Encode() []byte {
 	return b
 }
 
+// ParseUnsubscriptionRequestMsg parses a client's unsubscription request.
+// The line must begin with "unsubscribe|" and include "schema", "stype_in", and "symbols".
+func ParseUnsubscriptionRequestMsg(b []byte) (*UnsubscriptionRequestMsg, error) {
+	line := bytes.TrimRight(b, "\r\n")
+	first, rest, hasRest := bytes.Cut(line, []byte{'|'})
+	if string(first) != "unsubscribe" || !hasRest {
+		return nil, errors.New("unsubscription request missing leading unsubscribe verb")
+	}
+	m := parseControlMessage(rest)
+	schema, stypeIn, symbols, partial, err := parseSubCommon(m, "unsubscription")
+	if err != nil {
+		return nil, err
+	}
+	return &UnsubscriptionRequestMsg{
+		Schema:  schema,
+		StypeIn: stypeIn,
+		Symbols: symbols,
+		Partial: partial,
+	}, nil
+}
+
 // A session start message is sent to the gateway upon request from the client.
 type SessionStartMsg struct {
 	StartSession string // key: start_session
@@ -256,4 +453,26 @@ type SessionStartMsg struct {
 // Encode converts SessionStartMsg to its line protocol representation.
 func (m *SessionStartMsg) Encode() []byte {
 	return fmt.Appendf(nil, "start_session=%s\n", m.StartSession)
+}
+
+// ParseSessionStartMsg parses a client's session start message.
+// The line must begin with the "start_session" key, with or without a value.
+func ParseSessionStartMsg(b []byte) (*SessionStartMsg, error) {
+	line := strings.TrimRight(string(b), "\r\n")
+	first, _, _ := strings.Cut(line, "|")
+	key, value, _ := strings.Cut(first, "=")
+	if key != "start_session" {
+		return nil, errors.New("session start missing required key: start_session")
+	}
+	return &SessionStartMsg{StartSession: value}, nil
+}
+
+// VerifyCramReply reports whether reply is the correct CRAM response to
+// challenge for apiKey. It is false for malformed API keys.
+func VerifyCramReply(apiKey, challenge, reply string) bool {
+	if len(apiKey) != API_KEY_LENGTH {
+		return false
+	}
+	expected := generateCramReply(apiKey, challenge)
+	return subtle.ConstantTimeCompare([]byte(expected), []byte(reply)) == 1
 }

@@ -27,6 +27,9 @@ func FuzzLiveGatewayControl(f *testing.F) {
 		greeting := NewGreetingMsgFromBytes(raw)
 		challenge := NewChallengeRequestMsgFromBytes(raw)
 		authResp := NewAuthenticationResponseMsgFromBytes(raw)
+		_, _ = ParseAuthenticationRequestMsg(raw)
+		_, _ = ParseSubscriptionRequestMsg(raw)
+		_, _ = ParseSessionStartMsg(raw)
 		if !bytes.Equal(raw, before) {
 			t.Fatal("control message parser mutated input")
 		}
