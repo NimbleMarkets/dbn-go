@@ -35,6 +35,9 @@ type Server struct {
 	mu       sync.Mutex
 	fetches  singleflight.Group
 
+	viewErrMu sync.Mutex
+	viewErrs  map[string]string // Raw view name -> why refreshViews left it out
+
 	// queryGate admits one query_cache call at a time. ntduckbox serializes
 	// queries on a single connection and starts its QueryTimeout before the
 	// connection is acquired, so without admission control a cheap query

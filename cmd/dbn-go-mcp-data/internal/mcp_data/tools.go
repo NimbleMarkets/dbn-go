@@ -127,7 +127,7 @@ func (s *Server) registerFetchRange(mcpServer *mcp_server.MCPServer) {
 				mcp.Description("End of range (exclusive), as ISO 8601 datetime (e.g. 2024-01-16)"),
 			),
 			mcp.WithBoolean("force",
-				mcp.Description("Force re-fetch even if data is already cached (default: false)."),
+				mcp.Description("Force re-fetch even if data is already cached (default: false). Also replaces a cached file whose manifest is missing, which fetch_range otherwise refuses to use. A forced fetch is billed again."),
 			),
 		),
 		s.fetchRangeHandler,

@@ -95,6 +95,12 @@ Metadata tools (`list_datasets`, `get_cost`, etc.) still require an API key and 
 
 Data fetched via `fetch_range` is stored as Parquet files under `~/.dbn-go/cache/{dataset}/{schema}/`. An in-memory DuckDB instance (via [ntduckbox](https://github.com/NimbleTerminal/ntduckbox)) creates a raw view backed by these files via `read_parquet()` and an alias view over it; both are replaced atomically whenever the cache changes. The LLM discovers available views using `list_cache` or `describe_cache` and queries them with standard SQL through `query_cache`.
 
+Each cache entry is three files with the same base name: the `.parquet` file that DuckDB reads, a `.json` manifest recording the query, cost, and the version of the Parquet writer that produced the file, and the `.dbn.zst` data as downloaded from Databento. The Parquet file is a conversion of the DBN, so when a newer `dbn-go-mcp-data` writes Parquet differently, it rebuilds stale entries from the retained DBN at startup rather than fetching (and billing) again. Keeping the DBN roughly doubles the disk used per entry; `list_cache` reports it as `dbn_size_bytes` and `clear_cache` removes it with the entry.
+
+Entries cached by v0.11.0 and earlier have no retained DBN and are used as they are. Their `imbalance` files store `auction_time` as an unsigned integer; the views convert it to a timestamp when read. Use `fetch_range` with `force=true` to replace such an entry with a current one.
+
+If the files of one `{dataset}/{schema}` directory cannot be read (a corrupt `.parquet` file, for example), that directory's views are left out and the reason is reported as `view_error` by `list_cache` and `error` by `describe_cache`; the other views are unaffected.
+
 DuckDB is locked down so `query_cache` can only read files inside the cache directory: extensions and remote filesystems are disabled, file access is restricted via `allowed_directories`, the configuration is locked against changes from user SQL, and every statement is checked by the engine to be a single read-only SELECT-style statement before it runs. There is no host-side SQL keyword filter.
 
 ## MCP Host Configuration

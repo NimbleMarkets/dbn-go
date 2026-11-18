@@ -6,10 +6,12 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -159,6 +161,18 @@ type CacheManifest struct {
 	FetchedAt   string   `json:"fetched_at"`
 	RecordCount int64    `json:"record_count"`
 	Cost        float64  `json:"cost"`
+	// ParquetWriterVersion is file.ParquetWriterVersion as of when the Parquet
+	// file was written. Zero means v0.11.0 or earlier, which did not record it.
+	ParquetWriterVersion int `json:"parquet_writer_version,omitempty"`
+	// DbnSHA256 is the hex SHA-256 of the DBN file retained beside the Parquet
+	// file (see dbnPath). Empty when no DBN was kept.
+	DbnSHA256 string `json:"dbn_sha256,omitempty"`
+}
+
+// dbnPath returns the path of the retained zstd DBN source for a given
+// .parquet path. The Parquet file is derived from it and can be rebuilt.
+func dbnPath(parquetPath string) string {
+	return strings.TrimSuffix(parquetPath, ".parquet") + ".dbn.zst"
 }
 
 // manifestPath returns the .json sidecar path for a given .parquet path.
@@ -258,6 +272,132 @@ func (s *Server) writeCacheParquet(sourceFile string, forceZstdInput bool, parqu
 	})
 }
 
+// writeCacheDbn keeps a copy of the zstd DBN in sourceFile beside parquetPath
+// (see dbnPath) and returns its hex SHA-256. The Parquet file is a conversion
+// of this data, so keeping it lets a later Parquet writer rebuild the cache
+// entry without fetching, and paying for, the data again.
+func (s *Server) writeCacheDbn(sourceFile string, parquetPath string) (string, error) {
+	relParquet, ok := cacheRelFilePath(parquetPath, s.cacheDir)
+	if !ok {
+		return "", fmt.Errorf("refusing to write cache file outside cache dir: %s", parquetPath)
+	}
+	root, err := os.OpenRoot(s.cacheDir)
+	if err != nil {
+		return "", fmt.Errorf("failed to open cache root: %w", err)
+	}
+	defer root.Close()
+
+	if relSchemaDir := filepath.Dir(relParquet); !isRealSchemaDirInRoot(root, relSchemaDir) {
+		return "", fmt.Errorf("refusing to write through symlinked cache directory: %s", relSchemaDir)
+	}
+	relDbn := dbnPath(relParquet)
+	if info, err := root.Lstat(relDbn); err == nil && !info.Mode().IsRegular() {
+		return "", fmt.Errorf("refusing to overwrite non-regular cache file: %s", relDbn)
+	}
+
+	src, err := os.Open(sourceFile)
+	if err != nil {
+		return "", err
+	}
+	defer src.Close()
+
+	h := sha256.New()
+	err = atomicCacheWrite(root, relDbn, 0666, func(w io.Writer) error {
+		_, err := io.Copy(io.MultiWriter(w, h), src)
+		return err
+	})
+	if err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// rebuildStaleParquet rewrites every cached Parquet file whose manifest names
+// a different file.ParquetWriterVersion, converting again from the DBN kept
+// beside it. Entries without a retained DBN (all of those from v0.11.0) are
+// left as they are. Failures are logged and leave the existing file in place.
+func (s *Server) rebuildStaleParquet() {
+	root, err := os.OpenRoot(s.cacheDir)
+	if err != nil {
+		return
+	}
+	defer root.Close()
+
+	datasets, _ := readDirInRoot(root, ".")
+	for _, ds := range datasets {
+		if !ds.IsDir() || !isSafeName(ds.Name()) {
+			continue
+		}
+		schemas, _ := readDirInRoot(root, ds.Name())
+		for _, sc := range schemas {
+			relDir := filepath.Join(ds.Name(), sc.Name())
+			if !sc.IsDir() || !isSafeName(sc.Name()) || !isRealSchemaDirInRoot(root, relDir) {
+				continue
+			}
+			files, _ := readDirInRoot(root, relDir)
+			for _, f := range files {
+				if f.IsDir() || !strings.HasSuffix(f.Name(), ".parquet") {
+					continue
+				}
+				relParquet := filepath.Join(relDir, f.Name())
+				m := readManifestInRoot(root, relParquet)
+				if m == nil || m.ParquetWriterVersion == file.ParquetWriterVersion || m.DbnSHA256 == "" {
+					continue
+				}
+				err := rebuildParquetFromDbn(root, relParquet, *m)
+				if s.Logger == nil {
+					continue
+				}
+				if err != nil {
+					s.Logger.Warn("failed to rebuild stale cache parquet", "file", relParquet, "error", err)
+				} else {
+					s.Logger.Info("rebuilt stale cache parquet from retained DBN", "file", relParquet,
+						"from_version", m.ParquetWriterVersion, "to_version", file.ParquetWriterVersion)
+				}
+			}
+		}
+	}
+}
+
+// rebuildParquetFromDbn replaces relParquet with a fresh conversion of its
+// retained DBN, provided that DBN still has the hash recorded in m.
+func rebuildParquetFromDbn(root *os.Root, relParquet string, m CacheManifest) error {
+	if info, err := root.Lstat(relParquet); err != nil || !info.Mode().IsRegular() {
+		return fmt.Errorf("not a regular cache file: %s", relParquet)
+	}
+	relDbn := dbnPath(relParquet)
+	if info, err := root.Lstat(relDbn); err != nil || !info.Mode().IsRegular() {
+		return fmt.Errorf("no retained DBN at %s", relDbn)
+	}
+	src, err := root.Open(relDbn)
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+
+	// Check the hash before converting: a truncated or mismatched DBN must
+	// not replace a Parquet file that is still good.
+	h := sha256.New()
+	if _, err := io.Copy(h, src); err != nil {
+		return err
+	}
+	if got := hex.EncodeToString(h.Sum(nil)); got != m.DbnSHA256 {
+		return fmt.Errorf("retained DBN %s does not match its manifest hash", relDbn)
+	}
+	if _, err := src.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+
+	err = atomicCacheWrite(root, relParquet, 0666, func(w io.Writer) error {
+		return file.WriteDbnReaderToParquetWriter(src, true, w)
+	})
+	if err != nil {
+		return err
+	}
+	m.ParquetWriterVersion = file.ParquetWriterVersion
+	return writeManifestInRoot(root, relParquet, m)
+}
+
 func atomicCacheWrite(root *os.Root, dst string, perm os.FileMode, write func(io.Writer) error) error {
 	tmp := filepath.Join(filepath.Dir(dst), ".cache-"+rand.Text()+".tmp")
 	f, err := root.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, perm)
@@ -315,8 +455,13 @@ func (m CacheManifest) filename(legacy bool) string {
 	return cacheFilename(strings.Join(m.Symbols, ","), m.StypeIn, m.StypeOut, m.Start, m.End, legacy)
 }
 
+// errUnverifiedEntry marks a cache file whose manifest is missing or
+// incomplete, so the query that produced it is unknown.
+var errUnverifiedEntry = errors.New("cannot verify query identity")
+
 // entryManifest distinguishes a missing data file from one whose ownership
-// cannot be verified. Never replace or report the latter as a hit.
+// cannot be verified (errUnverifiedEntry). Never report the latter as a hit,
+// and replace it only when the caller explicitly forces a refetch.
 func entryManifest(root *os.Root, path string) (*CacheManifest, error) {
 	info, err := root.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -330,7 +475,7 @@ func entryManifest(root *os.Root, path string) (*CacheManifest, error) {
 	}
 	m := readManifestInRoot(root, path)
 	if m == nil || len(m.Symbols) == 0 || m.StypeIn == "" || m.Start == "" || m.End == "" {
-		return nil, fmt.Errorf("cannot verify query identity for cache entry %q: missing or invalid manifest", path)
+		return nil, fmt.Errorf("%w for cache entry %q: missing or invalid manifest", errUnverifiedEntry, path)
 	}
 	q := m.normalizedQuery()
 	return &q, nil
@@ -363,15 +508,25 @@ func promoteLegacy(root *os.Root, src string, owner CacheManifest, moving map[st
 		if err := root.Rename(src, dst); err != nil {
 			return err
 		}
-	} else if err := root.Remove(src); err != nil {
-		return err
+		// Legacy entries have no retained DBN; move one along if it exists.
+		_ = root.Rename(dbnPath(src), dbnPath(dst))
+	} else {
+		if err := root.Remove(src); err != nil {
+			return err
+		}
+		_ = root.Remove(dbnPath(src))
 	}
 	return root.Remove(manifestPath(src))
 }
 
 // lookupCacheEntry touches only the requested filename and its precise legacy
 // counterpart. The caller holds s.mu while moving pairs or publishing a fetch.
-func (s *Server) lookupCacheEntry(path string, want CacheManifest) (os.FileInfo, error) {
+//
+// A file at either name without a usable manifest normally fails the lookup
+// with errUnverifiedEntry. When replaceUnverified is set (a forced refetch),
+// such a file is reported as a miss instead, so the caller overwrites the
+// requested name; an unverified file at the legacy name is left untouched.
+func (s *Server) lookupCacheEntry(path string, want CacheManifest, replaceUnverified bool) (os.FileInfo, error) {
 	rel, ok := cacheRelFilePath(path, s.cacheDir)
 	if !ok {
 		return nil, fmt.Errorf("invalid cache path %q", path)
@@ -395,6 +550,9 @@ func (s *Server) lookupCacheEntry(path string, want CacheManifest) (os.FileInfo,
 	}
 	name := filepath.Base(rel)
 	existing, err := entryManifest(schema, name)
+	if replaceUnverified && errors.Is(err, errUnverifiedEntry) {
+		existing, err = nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -410,6 +568,9 @@ func (s *Server) lookupCacheEntry(path string, want CacheManifest) (os.FileInfo,
 		// A literal legacy name may belong to a different already-encoded
 		// query. Only migrate a candidate with a matching sidecar.
 		owner, err := entryManifest(schema, legacy)
+		if replaceUnverified && errors.Is(err, errUnverifiedEntry) {
+			owner, err = nil, nil
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -459,6 +620,7 @@ func (s *Server) InitCache() error {
 	s.box = box
 	s.queryGate = make(chan struct{}, 1)
 
+	s.rebuildStaleParquet()
 	return s.refreshViews()
 }
 
@@ -499,12 +661,61 @@ func (s *Server) Close() error {
 
 // refreshViews scans CacheDir for {dataset}/{schema}/*.parquet directories
 // and updates the managed views in ntduckbox.DB.
+//
+// The views are replaced in one transaction, so a single directory that DuckDB
+// cannot bind (a corrupt or foreign .parquet file, say) would otherwise leave
+// the server with no views at all. Such directories are identified, logged,
+// reported by list_cache and describe_cache, and left out.
 func (s *Server) refreshViews() error {
 	if s.box == nil {
 		return nil
 	}
+	ctx := context.Background()
+	raw := s.scanRawViews()
+	broken := map[string]string{}
 
-	wantViews := map[string]string{} // view name -> glob path
+	err := s.box.SetAllViews(ctx, s.viewSet(raw))
+	if err != nil {
+		for viewName, v := range raw {
+			_, schema, _ := strings.Cut(viewName, "/")
+			probe := aliasSelectSQL("("+v.selectSQL()+")", schema) + " LIMIT 0"
+			if _, probeErr := s.box.Query(ctx, probe); probeErr != nil {
+				reason, _, _ := strings.Cut(strings.TrimSpace(probeErr.Error()), "\n")
+				broken[viewName] = reason
+				delete(raw, viewName)
+				if s.Logger != nil {
+					s.Logger.Warn("skipping unreadable cache view", "view", viewName, "error", reason)
+				}
+			}
+		}
+		if len(broken) > 0 {
+			err = s.box.SetAllViews(ctx, s.viewSet(raw))
+		}
+	}
+	if err != nil {
+		if s.Logger != nil {
+			s.Logger.Warn("failed to refresh cache views", "error", err)
+		}
+		return err
+	}
+
+	s.viewErrMu.Lock()
+	s.viewErrs = broken
+	s.viewErrMu.Unlock()
+	return nil
+}
+
+// viewError returns why viewName was left out of the last refresh, or "".
+func (s *Server) viewError(viewName string) string {
+	s.viewErrMu.Lock()
+	defer s.viewErrMu.Unlock()
+	return s.viewErrs[viewName]
+}
+
+// scanRawViews returns the raw view for every {dataset}/{schema} directory
+// that holds Parquet files, keyed by view name.
+func (s *Server) scanRawViews() map[string]rawView {
+	views := map[string]rawView{}
 	datasets, _ := os.ReadDir(s.cacheDir)
 	for _, ds := range datasets {
 		if !ds.IsDir() || !isSafeName(ds.Name()) {
@@ -518,34 +729,37 @@ func (s *Server) refreshViews() error {
 			parquetGlob := filepath.Join(s.cacheDir, ds.Name(), sc.Name(), "*.parquet")
 			matches, _ := filepath.Glob(parquetGlob)
 			if len(matches) > 0 {
-				viewName := ds.Name() + "/" + sc.Name()
-				wantViews[viewName] = parquetGlob
+				views[ds.Name()+"/"+sc.Name()] = rawViewForFiles(sc.Name(), parquetGlob, matches)
 			}
 		}
 	}
+	return views
+}
 
-	// One alias view per raw view, replaced in the same transaction.
-	aliasViews := make(map[string]string, len(wantViews))
-	for viewName := range wantViews {
+// viewSet builds the raw views plus one alias view per raw view, all replaced
+// in the same transaction.
+func (s *Server) viewSet(raw map[string]rawView) ntduckbox.ViewSet {
+	set := ntduckbox.ViewSet{Parquet: map[string]string{}, SQL: map[string]string{}}
+	for viewName, v := range raw {
+		if v.sql != "" {
+			set.SQL[viewName] = v.sql
+		} else {
+			set.Parquet[viewName] = v.glob
+		}
+	}
+	// Sorted so that the view losing an alias collision does not vary by run.
+	for _, viewName := range slices.Sorted(maps.Keys(raw)) {
 		_, schema, _ := strings.Cut(viewName, "/")
 		alias := aliasViewName(viewName)
-		if _, clash := aliasViews[alias]; clash {
+		if _, clash := set.SQL[alias]; clash {
 			if s.Logger != nil {
 				s.Logger.Warn("alias view name collision; skipping alias", "view", viewName, "alias", alias)
 			}
 			continue
 		}
-		aliasViews[alias] = aliasViewSQL(viewName, schema)
+		set.SQL[alias] = aliasViewSQL(viewName, schema)
 	}
-
-	err := s.box.SetAllViews(context.Background(), ntduckbox.ViewSet{Parquet: wantViews, SQL: aliasViews})
-	if err != nil {
-		if s.Logger != nil {
-			s.Logger.Warn("failed to refresh cache views", "error", err)
-		}
-		return err
-	}
-	return nil
+	return set
 }
 
 // refreshViewForSchema refreshes the DuckDB view catalog for the given dataset/schema.
@@ -635,6 +849,9 @@ type CacheFileInfo struct {
 	RecordCount int64    `json:"record_count,omitempty"`
 	Cost        float64  `json:"cost,omitempty"`
 	SizeBytes   int64    `json:"size_bytes"`
+	// DbnSizeBytes is the size of the retained DBN source, zero when none is kept.
+	DbnSizeBytes         int64 `json:"dbn_size_bytes,omitempty"`
+	ParquetWriterVersion int   `json:"parquet_writer_version,omitempty"`
 }
 
 // CacheEntry describes a cached dataset/schema in the cache directory.
@@ -644,7 +861,10 @@ type CacheEntry struct {
 	Dataset   string          `json:"dataset"`
 	Schema    string          `json:"schema"`
 	Files     []CacheFileInfo `json:"files"`
-	TotalSize int64           `json:"total_size_bytes"`
+	TotalSize int64           `json:"total_size_bytes"` // Parquet files plus retained DBN files
+	// ViewError is set when the views for this entry could not be created; it
+	// cannot be queried until the offending file is fixed or cleared.
+	ViewError string `json:"view_error,omitempty"`
 }
 
 // listCacheEntries scans the cache directory and returns information about cached data.
@@ -679,6 +899,10 @@ func (s *Server) listCacheEntries() []CacheEntry {
 					Filename:  filepath.Base(m),
 					SizeBytes: fileSize,
 				}
+				if info, err := os.Lstat(dbnPath(m)); err == nil && info.Mode().IsRegular() {
+					fi.DbnSizeBytes = info.Size()
+					totalSize += info.Size()
+				}
 				if manifest := readManifest(m); manifest != nil {
 					fi.Symbols = manifest.Symbols
 					fi.StypeIn = manifest.StypeIn
@@ -688,6 +912,7 @@ func (s *Server) listCacheEntries() []CacheEntry {
 					fi.FetchedAt = manifest.FetchedAt
 					fi.RecordCount = manifest.RecordCount
 					fi.Cost = manifest.Cost
+					fi.ParquetWriterVersion = manifest.ParquetWriterVersion
 				}
 				files = append(files, fi)
 			}
@@ -699,6 +924,7 @@ func (s *Server) listCacheEntries() []CacheEntry {
 				Schema:    sc.Name(),
 				Files:     files,
 				TotalSize: totalSize,
+				ViewError: s.viewError(viewName),
 			})
 		}
 	}
@@ -771,7 +997,7 @@ func (s *Server) clearCache(dataset, schema string) int {
 	return removed
 }
 
-// removeCacheFiles removes all .parquet and .json sidecar files in a directory
+// removeCacheFiles removes all .parquet, .json sidecar and retained .dbn.zst files in a directory
 // and cleans up empty parent directories, stopping at (and never removing) boundDir.
 // It does nothing unless dir is a {dataset}/{schema} directory directly under boundDir.
 func removeCacheFiles(dir string, boundDir string) int {
@@ -812,7 +1038,8 @@ func removeCacheFilesInRoot(root *os.Root, relDir string) int {
 				removed++
 			}
 			_ = root.Remove(manifestPath(relFile))
-		} else if strings.HasSuffix(name, ".json") {
+			_ = root.Remove(dbnPath(relFile))
+		} else if strings.HasSuffix(name, ".json") || strings.HasSuffix(name, ".dbn.zst") {
 			_ = root.Remove(filepath.Join(relDir, name))
 		}
 	}

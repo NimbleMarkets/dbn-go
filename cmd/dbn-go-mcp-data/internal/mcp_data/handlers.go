@@ -5,6 +5,7 @@ package mcp_data
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"sort"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/NimbleMarkets/dbn-go"
 	dbn_hist "github.com/NimbleMarkets/dbn-go/hist"
+	"github.com/NimbleMarkets/dbn-go/internal/file"
 	"github.com/NimbleMarkets/dbn-go/internal/mcp_meta"
 	"github.com/mark3labs/mcp-go/mcp"
 	"nimbleterminal.dev/ntduckbox"
@@ -96,8 +98,11 @@ func (s *Server) fetchRangeResultText(status, viewName, parquetPath string, file
 
 func (s *Server) cachedFetchRangeResult(parquetPath, viewName string, p *mcp_meta.CommonParams, symbolsStr string, want CacheManifest, force bool) (string, bool, error) {
 	s.mu.Lock()
-	info, err := s.lookupCacheEntry(parquetPath, want)
+	info, err := s.lookupCacheEntry(parquetPath, want, force)
 	s.mu.Unlock()
+	if errors.Is(err, errUnverifiedEntry) {
+		return "", false, fmt.Errorf("failed to look up cache entry: %w; call fetch_range with force=true to fetch the data again (billed) and replace it", err)
+	}
 	if err != nil {
 		return "", false, fmt.Errorf("failed to look up cache entry: %w", err)
 	}
@@ -212,16 +217,22 @@ func (s *Server) fetchRangeHandler(ctx context.Context, request mcp.CallToolRequ
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		// Another request may have filled this path while the download ran.
-		prior, err := s.lookupCacheEntry(parquetPath, want)
+		prior, err := s.lookupCacheEntry(parquetPath, want, force)
 		if err != nil {
 			return "", err
 		}
+		want.ParquetWriterVersion = file.ParquetWriterVersion
 		var newEntry *CacheManifest
 		if prior == nil {
 			newEntry = &want
 		}
 		if err := s.writeCacheParquet(tmpPath, true, parquetPath, newEntry); err != nil {
 			return "", fmt.Errorf("failed to write parquet: %w", err)
+		}
+		// Keep the DBN that was paid for; the Parquet file can be rebuilt from
+		// it. The fetch has already succeeded, so a failure here is not fatal.
+		if want.DbnSHA256, err = s.writeCacheDbn(tmpPath, parquetPath); err != nil {
+			s.Logger.Warn("failed to retain DBN for cache entry", "parquet", parquetPath, "error", err)
 		}
 		s.refreshViewForSchema(p.Dataset, p.SchemaStr)
 
@@ -301,6 +312,7 @@ type DescribedView struct {
 	AliasView string            `json:"alias_view,omitempty"` // Plain-identifier alias, e.g. xnas_itch_trades
 	Described string            `json:"described"`            // Which of the two the columns below belong to
 	Columns   []DescribedColumn `json:"columns"`
+	Error     string            `json:"error,omitempty"` // Set when the view could not be created from its files
 }
 
 func describedColumns(cols []ntduckbox.Column) []DescribedColumn {
@@ -325,6 +337,16 @@ func (s *Server) describeCacheHandler(ctx context.Context, request mcp.CallToolR
 		case entry.ViewName, entry.AliasView:
 			target = view
 		default:
+			continue
+		}
+		if reason := s.viewError(entry.ViewName); reason != "" {
+			described = append(described, DescribedView{
+				ViewName:  entry.ViewName,
+				AliasView: entry.AliasView,
+				Described: target,
+				Columns:   []DescribedColumn{},
+				Error:     reason,
+			})
 			continue
 		}
 		cols, err := s.box.Columns(ctx, target)

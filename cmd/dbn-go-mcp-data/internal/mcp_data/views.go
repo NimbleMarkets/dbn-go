@@ -7,6 +7,7 @@ import (
 
 	"github.com/NimbleMarkets/dbn-go"
 	"github.com/NimbleMarkets/dbn-go/internal/file"
+	pqfile "github.com/apache/arrow-go/v18/parquet/file"
 	pqschema "github.com/apache/arrow-go/v18/parquet/schema"
 )
 
@@ -62,14 +63,105 @@ func timestampColumnsForSchema(schemaName string) []string {
 // aliasViewSQL returns the SELECT body for the alias view over rawView, casting
 // each nanosecond timestamp column of schemaName to TIMESTAMPTZ.
 func aliasViewSQL(rawView, schemaName string) string {
-	from := ` FROM "` + strings.ReplaceAll(rawView, `"`, `""`) + `"`
+	return aliasSelectSQL(`"`+strings.ReplaceAll(rawView, `"`, `""`)+`"`, schemaName)
+}
+
+// aliasSelectSQL is aliasViewSQL over any FROM item, such as a subquery.
+func aliasSelectSQL(from, schemaName string) string {
 	tsCols := timestampColumnsForSchema(schemaName)
 	if len(tsCols) == 0 {
-		return "SELECT *" + from
+		return "SELECT * FROM " + from
 	}
 	casts := make([]string, len(tsCols))
 	for i, c := range tsCols {
 		casts[i] = `"` + c + `"::TIMESTAMPTZ AS "` + c + `"`
 	}
-	return "SELECT * REPLACE (" + strings.Join(casts, ", ") + ")" + from
+	return "SELECT * REPLACE (" + strings.Join(casts, ", ") + ") FROM " + from
+}
+
+// rawView is the definition of one raw view: a Parquet glob, or SQL when the
+// files of the directory cannot be read with a single read_parquet.
+type rawView struct {
+	glob string
+	sql  string
+}
+
+func (v rawView) selectSQL() string {
+	if v.sql != "" {
+		return v.sql
+	}
+	return "SELECT * FROM read_parquet(" + sqlLiteral(v.glob) + ")"
+}
+
+// legacyIntTimestampColumns lists, per schema, the columns that v0.11.0 wrote
+// as unsigned 64-bit nanosecond counts and that are now written as nanosecond
+// timestamps. DuckDB cannot read both encodings of a column through one
+// read_parquet, and the alias view cannot cast the integer form, so files
+// with the old encoding are converted inside the raw view.
+var legacyIntTimestampColumns = map[string][]string{
+	"imbalance": {"auction_time"},
+}
+
+// rawViewForFiles returns the raw view over files, which are the matches of
+// glob in a schemaName directory. It is the plain glob unless some files hold
+// a legacy integer encoding of a timestamp column.
+func rawViewForFiles(schemaName, glob string, files []string) rawView {
+	cols := legacyIntTimestampColumns[schemaName]
+	if len(cols) == 0 {
+		return rawView{glob: glob}
+	}
+	var current, legacy []string
+	for _, f := range files {
+		if hasLegacyIntTimestamps(f, cols) {
+			legacy = append(legacy, f)
+		} else {
+			current = append(current, f)
+		}
+	}
+	if len(legacy) == 0 {
+		return rawView{glob: glob}
+	}
+
+	// The integer form used UINT64_MAX for an undefined timestamp; the
+	// timestamp form uses NULL.
+	conv := make([]string, len(cols))
+	for i, c := range cols {
+		q := `"` + c + `"`
+		conv[i] = "CASE WHEN " + q + " > 9223372036854775807 THEN NULL ELSE make_timestamp_ns(" + q + "::BIGINT)::TIMESTAMPTZ_NS END AS " + q
+	}
+	sql := "SELECT * REPLACE (" + strings.Join(conv, ", ") + ") FROM " + readParquetList(legacy)
+	if len(current) > 0 {
+		sql = "SELECT * FROM " + readParquetList(current) + " UNION ALL BY NAME " + sql
+	}
+	return rawView{sql: sql}
+}
+
+func readParquetList(files []string) string {
+	lits := make([]string, len(files))
+	for i, f := range files {
+		lits[i] = sqlLiteral(f)
+	}
+	return "read_parquet([" + strings.Join(lits, ", ") + "])"
+}
+
+// hasLegacyIntTimestamps reports whether the Parquet file at path stores any
+// of cols as an unsigned 64-bit integer. Files stamped with a writer version
+// are known not to, and are not opened.
+func hasLegacyIntTimestamps(path string, cols []string) bool {
+	if m := readManifest(path); m != nil && m.ParquetWriterVersion > 0 {
+		return false
+	}
+	rdr, err := pqfile.OpenParquetFile(path, false)
+	if err != nil {
+		return false
+	}
+	defer rdr.Close()
+	schema := rdr.MetaData().Schema
+	uint64Type := pqschema.NewIntLogicalType(64, false)
+	for _, c := range cols {
+		if i := schema.ColumnIndexByName(c); i >= 0 && schema.Column(i).LogicalType().Equals(uint64Type) {
+			return true
+		}
+	}
+	return false
 }

@@ -1341,7 +1341,7 @@ func TestCacheLookupDisplacesPercentEncodedLegacyOwner(t *testing.T) {
 	if err := writeManifest(path, literal); err != nil {
 		t.Fatal(err)
 	}
-	info, err := s.lookupCacheEntry(path, want)
+	info, err := s.lookupCacheEntry(path, want, false)
 	if err != nil || info != nil {
 		t.Fatalf("lookup returned wrong owner: %v, %v", info, err)
 	}
@@ -1350,7 +1350,7 @@ func TestCacheLookupDisplacesPercentEncodedLegacyOwner(t *testing.T) {
 	if err != nil || string(b) != "literal percent symbol" {
 		t.Fatalf("lost legacy data: %v", err)
 	}
-	info, err = s.lookupCacheEntry(moved, literal)
+	info, err = s.lookupCacheEntry(moved, literal, false)
 	if err != nil || info == nil {
 		t.Fatalf("missing literal symbol hit: %v, %v", info, err)
 	}
@@ -1371,20 +1371,20 @@ func TestCacheLookupChecksOnlyCandidateNames(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := filepath.Join(dir, want.filename(false))
-	info, err := s.lookupCacheEntry(path, want)
+	info, err := s.lookupCacheEntry(path, want, false)
 	if info != nil || err != nil {
 		t.Fatalf("unrelated file treated as legacy candidate: %v, %v", info, err)
 	}
 	if err := os.WriteFile(path, []byte("unknown"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.lookupCacheEntry(path, want); err == nil {
+	if _, err := s.lookupCacheEntry(path, want, false); err == nil {
 		t.Fatal("accepted entry with no manifest")
 	}
 	if err := writeManifest(path, want); err != nil {
 		t.Fatal(err)
 	}
-	if info, err := s.lookupCacheEntry(path, want); info == nil || err != nil {
+	if info, err := s.lookupCacheEntry(path, want, false); info == nil || err != nil {
 		t.Fatalf("expected cache hit: %v, %v", info, err)
 	}
 	if _, err := os.Stat(unrelated); err != nil {
