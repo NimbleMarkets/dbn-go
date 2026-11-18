@@ -17,7 +17,7 @@ import (
 // still split, and instruments revisited after their writer was closed must
 // keep all their records.
 func TestSplitFileBoundsOpenFiles(t *testing.T) {
-	const fdLimit, numInstruments, passes = 320, 400, 2
+	const fdLimit, numInstruments, passes = 128, 400, 2
 
 	var saved syscall.Rlimit
 	if err := syscall.Getrlimit(syscall.RLIMIT_NOFILE, &saved); err != nil {

@@ -4,11 +4,13 @@ package file
 
 import (
 	"container/list"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strconv"
+	"syscall"
 	"time"
 
 	"github.com/NimbleMarkets/dbn-go"
@@ -206,12 +208,9 @@ func (s *splitOutputs) get(key string) io.Writer {
 // open creates the file at path (or appends to it), closing the least recently
 // used output first if the limit is reached.
 func (s *splitOutputs) open(key string, path string, appendTo bool) (io.Writer, error) {
-	for s.lru.Len() >= s.max {
-		oldest := s.lru.Back()
-		output := s.lru.Remove(oldest).(*splitOutput)
-		delete(s.byKey, output.key)
-		if err := output.close(); err != nil {
-			return nil, fmt.Errorf("failed to close '%s': %w", s.paths[output.key], err)
+	if s.lru.Len() >= s.max {
+		if err := s.evictOldest(); err != nil {
+			return nil, err
 		}
 	}
 
@@ -220,6 +219,14 @@ func (s *splitOutputs) open(key string, path string, appendTo bool) (io.Writer, 
 		flags = os.O_WRONLY | os.O_APPEND
 	}
 	file, err := os.OpenFile(path, flags, 0666)
+	for s.lru.Len() > 0 && (errors.Is(err, syscall.EMFILE) || errors.Is(err, syscall.ENFILE)) {
+		// Remember the effective ceiling for later outputs in this split.
+		s.max = s.lru.Len()
+		if err := s.evictOldest(); err != nil {
+			return nil, err
+		}
+		file, err = os.OpenFile(path, flags, 0666)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -231,6 +238,15 @@ func (s *splitOutputs) open(key string, path string, appendTo bool) (io.Writer, 
 	s.byKey[key] = s.lru.PushFront(&splitOutput{key: key, file: file, zw: zw})
 	s.paths[key] = path
 	return zw, nil
+}
+
+func (s *splitOutputs) evictOldest() error {
+	output := s.lru.Remove(s.lru.Back()).(*splitOutput)
+	delete(s.byKey, output.key)
+	if err := output.close(); err != nil {
+		return fmt.Errorf("failed to close %q: %w", s.paths[output.key], err)
+	}
+	return nil
 }
 
 // closeAll closes every open output and returns the first error.
