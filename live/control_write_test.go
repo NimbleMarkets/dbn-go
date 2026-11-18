@@ -209,3 +209,85 @@ func TestConcurrentControlMessagesDoNotInterleave(t *testing.T) {
 		}
 	}
 }
+
+// blockingWriteConn signals when Write is entered and waits until released or closed.
+type blockingWriteConn struct {
+	scriptedConn
+	entered chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (c *blockingWriteConn) Write(p []byte) (int, error) {
+	c.once.Do(func() { close(c.entered) })
+	<-c.release
+	return len(p), nil
+}
+
+func TestStartWhileStopRunsDuringWriteLockWaitDoesNotPanic(t *testing.T) {
+	conn := &blockingWriteConn{
+		entered: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	client := &LiveClient{
+		config:    LiveConfig{Dataset: "GLBX.MDP3", Encoding: dbn.Encoding_Json},
+		conn:      conn,
+		bufReader: bufio.NewReaderSize(conn, MAX_STR_LENGTH),
+	}
+
+	subDone := make(chan error, 1)
+	go func() {
+		subDone <- client.Subscribe(SubscriptionRequestMsg{Schema: "trades", Symbols: []string{"AAPL"}})
+	}()
+	<-conn.entered // Subscribe now holds writeMu
+
+	startDone := make(chan error, 1)
+	go func() {
+		startDone <- client.Start()
+	}()
+	// Give Start time to pass its initial getConn check and block on writeMu.
+	time.Sleep(10 * time.Millisecond)
+
+	if err := client.Stop(); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	close(conn.release)
+
+	if err := <-subDone; err != nil {
+		t.Fatalf("Subscribe: %v", err)
+	}
+	if err := <-startDone; !errors.Is(err, ErrNotConnected) {
+		t.Fatalf("Start error = %v, want ErrNotConnected", err)
+	}
+}
+
+func TestStopInterruptsBlockedStartWrite(t *testing.T) {
+	clientConn, serverConn := net.Pipe()
+	defer serverConn.Close()
+
+	client := &LiveClient{
+		config:    LiveConfig{Dataset: "GLBX.MDP3", Encoding: dbn.Encoding_Json},
+		conn:      clientConn,
+		bufReader: bufio.NewReaderSize(clientConn, MAX_STR_LENGTH),
+	}
+
+	startDone := make(chan error, 1)
+	go func() {
+		// net.Pipe is unbuffered and serverConn never reads, so Start blocks in Write.
+		startDone <- client.Start()
+	}()
+	time.Sleep(10 * time.Millisecond)
+
+	if err := client.Stop(); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+
+	select {
+	case err := <-startDone:
+		if err == nil {
+			t.Fatal("expected Start to fail when Stop closed the in-flight connection")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("Stop did not interrupt blocked Start write")
+	}
+}

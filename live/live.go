@@ -153,6 +153,7 @@ type LiveClient struct {
 
 	logger *slog.Logger
 
+	connMu    sync.Mutex // guards conn pointer
 	conn      net.Conn
 	bufReader *bufio.Reader
 	writeMu   sync.Mutex // serializes control messages written to conn
@@ -240,6 +241,24 @@ func (c *LiveClient) GetJsonScanner() *dbn.JsonScanner {
 
 ///////////////////////////////////////////////////////////////////////////////
 
+// getConn returns the current connection, or nil if stopped.
+func (c *LiveClient) getConn() net.Conn {
+	c.connMu.Lock()
+	conn := c.conn
+	c.connMu.Unlock()
+	return conn
+}
+
+// takeConn atomically clears and returns the current connection so Stop can
+// close an in-flight connection and interrupt a blocked write.
+func (c *LiveClient) takeConn() net.Conn {
+	c.connMu.Lock()
+	conn := c.conn
+	c.conn = nil
+	c.connMu.Unlock()
+	return conn
+}
+
 // Subscribe adds a new subscription for a set of symbols with a given schema and stype.
 // Returns an error if any.
 // A single client instance supports multiple
@@ -248,7 +267,7 @@ func (c *LiveClient) GetJsonScanner() *dbn.JsonScanner {
 //
 // More than MaxSymbolsPerControlMessage symbols are sent as several messages.
 func (c *LiveClient) Subscribe(sub SubscriptionRequestMsg) error {
-	if c.conn == nil {
+	if c.getConn() == nil {
 		return ErrNotConnected
 	}
 	if len(sub.Symbols) == 0 {
@@ -294,7 +313,7 @@ func (c *LiveClient) Subscribe(sub SubscriptionRequestMsg) error {
 //
 // More than MaxSymbolsPerControlMessage symbols are sent as several messages.
 func (c *LiveClient) Unsubscribe(unsub UnsubscriptionRequestMsg) error {
-	if c.conn == nil {
+	if c.getConn() == nil {
 		return ErrNotConnected
 	}
 	if len(unsub.Symbols) == 0 {
@@ -334,7 +353,7 @@ func (c *LiveClient) sendChunkedSymbols(what string, symbols []string, encode fu
 	// receives, so nothing else may be written until the request is complete.
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
-	conn := c.conn
+	conn := c.getConn()
 	if conn == nil {
 		return ErrNotConnected
 	}
@@ -384,13 +403,18 @@ func writeFull(w io.Writer, b []byte) (int, error) {
 // This method should only be called once per instance.
 func (c *LiveClient) Start() error {
 	// TODO: don't start twice, etc
-	if c.conn == nil {
+	if c.getConn() == nil {
 		return ErrNotConnected
 	}
 	// Send start_session
 	msg := SessionStartMsg{}
 	c.writeMu.Lock() // never between the messages of a split request
-	_, err := writeFull(c.conn, msg.Encode())
+	conn := c.getConn()
+	if conn == nil {
+		c.writeMu.Unlock()
+		return ErrNotConnected
+	}
+	_, err := writeFull(conn, msg.Encode())
 	c.writeMu.Unlock()
 	if err != nil {
 		return fmt.Errorf("failed to send start: %w", err)
@@ -400,7 +424,7 @@ func (c *LiveClient) Start() error {
 	}
 
 	if c.bufReader == nil {
-		c.bufReader = bufio.NewReaderSize(c.conn, MAX_STR_LENGTH)
+		c.bufReader = bufio.NewReaderSize(conn, MAX_STR_LENGTH)
 	}
 
 	// Create a DbnScanner and ensure we get the metadata
@@ -423,9 +447,8 @@ func (c *LiveClient) Start() error {
 
 // Stops the session with the gateway. Once stopped, the session cannot be restarted.
 func (c *LiveClient) Stop() error {
-	if c.conn != nil {
-		err := c.conn.Close()
-		c.conn = nil
+	if conn := c.takeConn(); conn != nil {
+		err := conn.Close()
 		if err != nil {
 			if c.config.Verbose {
 				c.logger.Error("[LiveClient.Stop] error closing connection", "error", err.Error())
@@ -446,7 +469,8 @@ func (c *LiveClient) Stop() error {
 // Authenticate performs read/write with the server to authenticate.
 // Returns a sessionID or an error.
 func (c *LiveClient) Authenticate(apiKey string) (string, error) {
-	if c.conn == nil {
+	conn := c.getConn()
+	if conn == nil {
 		return "", ErrNotConnected
 	}
 	if len(apiKey) != API_KEY_LENGTH {
@@ -466,7 +490,6 @@ func (c *LiveClient) Authenticate(apiKey string) (string, error) {
 	if authTimeout <= 0 {
 		authTimeout = AUTH_TIMEOUT
 	}
-	conn := c.conn
 	if err := conn.SetDeadline(time.Now().Add(authTimeout)); err != nil {
 		return "", fmt.Errorf("failed to set handshake deadline: %w", err)
 	}
@@ -491,7 +514,7 @@ func (c *LiveClient) Authenticate(apiKey string) (string, error) {
 		SlowReaderBehavior: c.config.SlowReaderBehavior,
 	}
 	requestBytes := request.Encode()
-	if n, err := c.conn.Write(requestBytes); err != nil {
+	if n, err := conn.Write(requestBytes); err != nil {
 		return "", fmt.Errorf("failed to send auth request: %w", err)
 	} else if n != len(requestBytes) {
 		return "", fmt.Errorf("failed to send auth request: wanted %d sent %d", len(requestBytes), n)
