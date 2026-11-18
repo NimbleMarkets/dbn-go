@@ -116,7 +116,10 @@ func filesUnder(t *testing.T, root string) []string {
 }
 
 func download(dm *DownloadManager, desc DownloadDesc) error {
-	return dm.performDownload(context.Background(), DownloadItem{Desc: desc, DestFile: desc.Filename})
+	if desc.JobID == "" {
+		desc.JobID = "JOB"
+	}
+	return dm.performDownload(context.Background(), DownloadItem{Desc: desc, DestFile: filepath.Join(desc.JobID, desc.Filename)})
 }
 
 func TestPerformDownload_WritesVerifiedFile(t *testing.T) {
@@ -125,18 +128,19 @@ func TestPerformDownload_WritesVerifiedFile(t *testing.T) {
 	root := chdirToSubdir(t)
 
 	err := download(testDownloadManager(server), DownloadDesc{
-		Url: server.URL + "/v0/batch/download/job/data.dbn.zst", Filename: "data.dbn.zst",
+		JobID: "JOB",
+		Url:   server.URL + "/v0/batch/download/job/data.dbn.zst", Filename: "data.dbn.zst",
 		FileHash: sha256Hash(body), Size: uint64(len(body)),
 	})
 	if err != nil {
 		t.Fatalf("performDownload: %v", err)
 	}
-	got, err := os.ReadFile("data.dbn.zst")
+	got, err := os.ReadFile(filepath.Join("JOB", "data.dbn.zst"))
 	if err != nil || string(got) != body {
 		t.Fatalf("downloaded file = %q, %v; want %q", got, err, body)
 	}
 	if files := filesUnder(t, root); len(files) != 1 {
-		t.Errorf("files left behind: %v, want only work/data.dbn.zst", files)
+		t.Errorf("files left behind: %v, want only work/JOB/data.dbn.zst", files)
 	}
 	requests := server.received()
 	if len(requests) != 1 || !strings.HasPrefix(requests[0].Header.Get("Authorization"), "Basic ") {
@@ -319,13 +323,13 @@ func TestPerformDownload_VerifiesRedirectedBody(t *testing.T) {
 func TestPerformDownload_AcceptsListedEmptyFile(t *testing.T) {
 	server := newRecordingServer(t, true, serveBody(""))
 	chdirToSubdir(t)
-	err := download(testDownloadManager(server), DownloadDesc{Url: server.URL + "/file", Filename: "empty.json",
+	err := download(testDownloadManager(server), DownloadDesc{JobID: "JOB", Url: server.URL + "/file", Filename: "empty.json",
 		FileHash: sha256Hash(""), Size: 0})
 	if err != nil {
 		t.Fatalf("performDownload: %v", err)
 	}
-	if info, err := os.Stat("empty.json"); err != nil || info.Size() != 0 {
-		t.Errorf("empty.json: %v, %v; want an empty file", info, err)
+	if info, err := os.Stat(filepath.Join("JOB", "empty.json")); err != nil || info.Size() != 0 {
+		t.Errorf("JOB/empty.json: %v, %v; want an empty file", info, err)
 	}
 }
 
@@ -512,5 +516,146 @@ func TestCancelDownload_CancelledCanBeRequeued(t *testing.T) {
 	// Completed downloads still cannot be queued again.
 	if dm.QueueDownload("JOB", file) {
 		t.Error("QueueDownload of a completed download returned true")
+	}
+}
+
+func TestConcurrentDownloads_SeparateJobDirsAndUniqueTempFiles(t *testing.T) {
+	const (
+		body1 = `{"job":"JOB-1","schema":"trades"}`
+		body2 = `{"job":"JOB-2","schema":"ohlcv-1s"}`
+	)
+
+	// Force both workers to stream concurrently by waiting until both requests
+	// have written their first half before writing their second half.
+	var arrived sync.WaitGroup
+	arrived.Add(2)
+	bothArrived := make(chan struct{})
+	go func() {
+		arrived.Wait()
+		close(bothArrived)
+	}()
+
+	server := newRecordingServer(t, true, func(w http.ResponseWriter, r *http.Request) {
+		body := body1
+		if strings.Contains(r.URL.Path, "JOB-2") {
+			body = body2
+		}
+		mid := len(body) / 2
+		_, _ = w.Write([]byte(body[:mid]))
+		w.(http.Flusher).Flush()
+		arrived.Done()
+		<-bothArrived
+		_, _ = w.Write([]byte(body[mid:]))
+	})
+	root := chdirToSubdir(t)
+
+	dm := testDownloadManager(server)
+	dm.maxActiveDownloads = 2
+
+	file1 := dbn_hist.BatchFileDesc{
+		Filename: "metadata.json",
+		Size:     uint64(len(body1)),
+		Hash:     sha256Hash(body1),
+		Urls:     map[string]string{"https": server.URL + "/v0/batch/download/JOB-1/metadata.json"},
+	}
+	file2 := dbn_hist.BatchFileDesc{
+		Filename: "metadata.json",
+		Size:     uint64(len(body2)),
+		Hash:     sha256Hash(body2),
+		Urls:     map[string]string{"https": server.URL + "/v0/batch/download/JOB-2/metadata.json"},
+	}
+
+	if !dm.QueueDownload("JOB-1", file1) || !dm.QueueDownload("JOB-2", file2) {
+		t.Fatal("failed to queue concurrent metadata.json downloads")
+	}
+	if !dm.checkQueue() || !dm.checkQueue() {
+		t.Fatal("failed to start both downloads concurrently")
+	}
+
+	completed := 0
+	for completed < 2 {
+		msg := waitForProgress(t, dm, isTerminal)
+		if msg.State != DownloadComplete || msg.Error != nil {
+			t.Fatalf("download for %s finished in state %q (err=%v), want %q", msg.Desc.JobID, msg.State, msg.Error, DownloadComplete)
+		}
+		completed++
+	}
+
+	got1, err := os.ReadFile(filepath.Join("JOB-1", "metadata.json"))
+	if err != nil || string(got1) != body1 || sha256Hash(string(got1)) != file1.Hash {
+		t.Fatalf("JOB-1/metadata.json = %q (err=%v), want %q", got1, err, body1)
+	}
+	got2, err := os.ReadFile(filepath.Join("JOB-2", "metadata.json"))
+	if err != nil || string(got2) != body2 || sha256Hash(string(got2)) != file2.Hash {
+		t.Fatalf("JOB-2/metadata.json = %q (err=%v), want %q", got2, err, body2)
+	}
+	if files := filesUnder(t, root); len(files) != 2 {
+		t.Errorf("files under root = %v, want 2 published files and no leftover temp files", files)
+	}
+}
+
+func TestPerformDownload_ConcurrentSameDestinationUsesUniqueTempFiles(t *testing.T) {
+	bodyA := strings.Repeat("A", 4096)
+	bodyB := strings.Repeat("B", 4096)
+
+	var arrived sync.WaitGroup
+	arrived.Add(2)
+	bothArrived := make(chan struct{})
+	go func() {
+		arrived.Wait()
+		close(bothArrived)
+	}()
+
+	server := newRecordingServer(t, true, func(w http.ResponseWriter, r *http.Request) {
+		body := bodyA
+		if strings.HasSuffix(r.URL.Path, "/b") {
+			body = bodyB
+		}
+		_, _ = w.Write([]byte(body[:2048]))
+		w.(http.Flusher).Flush()
+		arrived.Done()
+		<-bothArrived
+		_, _ = w.Write([]byte(body[2048:]))
+	})
+	chdirToSubdir(t)
+	dm := testDownloadManager(server)
+
+	var wg sync.WaitGroup
+	errs := make(chan error, 2)
+	for _, tc := range []struct{ path, body string }{
+		{"/a", bodyA},
+		{"/b", bodyB},
+	} {
+		wg.Add(1)
+		go func(path, body string) {
+			defer wg.Done()
+			desc := DownloadDesc{
+				JobID:    "JOB-SAME",
+				Url:      server.URL + path,
+				Filename: "metadata.json",
+				FileHash: sha256Hash(body),
+				Size:     uint64(len(body)),
+			}
+			errs <- dm.performDownload(context.Background(), DownloadItem{
+				Desc:     desc,
+				DestFile: filepath.Join(desc.JobID, desc.Filename),
+			})
+		}(tc.path, tc.body)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("concurrent performDownload failed: %v", err)
+		}
+	}
+
+	got, err := os.ReadFile(filepath.Join("JOB-SAME", "metadata.json"))
+	if err != nil {
+		t.Fatalf("reading published file: %v", err)
+	}
+	gotHash := sha256Hash(string(got))
+	if gotHash != sha256Hash(bodyA) && gotHash != sha256Hash(bodyB) {
+		t.Fatalf("published file hash %s matches neither transfer's hash (corrupted interleaved write)", gotHash)
 	}
 }

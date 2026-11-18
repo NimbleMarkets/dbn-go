@@ -5,6 +5,7 @@ package tui
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -16,6 +17,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -225,7 +227,7 @@ func (dm *DownloadManager) enqueueDownload(desc DownloadDesc) bool {
 
 	downloadItem := DownloadItem{
 		Desc:          desc,
-		DestFile:      desc.Filename, // TODO: dest path, right now is cwd
+		DestFile:      filepath.Join(desc.JobID, desc.Filename),
 		CurrentSize:   0,
 		State:         DownloadQueued,
 		ContextCancel: nil,
@@ -348,10 +350,14 @@ func (dm *DownloadManager) performDownload(ctx context.Context, item DownloadIte
 	if err := urlAllowed(apiUrl); err != nil {
 		return fmt.Errorf("refusing download URL: %w", err)
 	}
+	if err := checkDownloadFilename(item.Desc.JobID); err != nil {
+		return fmt.Errorf("invalid job ID: %w", err)
+	}
 	if err := checkDownloadFilename(item.Desc.Filename); err != nil {
 		return err
 	}
-	if item.DestFile != item.Desc.Filename {
+	wantDest := filepath.Join(item.Desc.JobID, item.Desc.Filename)
+	if item.DestFile != wantDest {
 		return fmt.Errorf("unexpected destination %q for file %q", item.DestFile, item.Desc.Filename)
 	}
 	wantHash, err := parseSHA256Hash(item.Desc.FileHash)
@@ -371,13 +377,16 @@ func (dm *DownloadManager) performDownload(ctx context.Context, item DownloadIte
 	auth := base64.StdEncoding.EncodeToString([]byte(dm.databentoApiKey + ":"))
 	req.Header.Add("Authorization", "Basic "+auth)
 
-	// Create the file, but give it a tmp file extension, this means we won't overwrite a
-	// file until it's downloaded, but we'll remove the tmp extension once downloaded.
-	tmpPath := item.DestFile + ".tmp"
-	tmpFile, err := os.Create(tmpPath)
+	if err := os.MkdirAll(item.Desc.JobID, 0o755); err != nil {
+		return err
+	}
+	// Give each transfer its own exclusive temporary file in the job's directory,
+	// and atomically rename it into place only after size and SHA-256 verification.
+	tmpFile, err := createDownloadTempFile(item.Desc.JobID, item.Desc.Filename)
 	if err != nil {
 		return err
 	}
+	tmpPath := tmpFile.Name()
 	keepTmp := false
 	defer func() {
 		tmpFile.Close()
@@ -460,6 +469,23 @@ func (dm *DownloadManager) performDownload(ctx context.Context, item DownloadIte
 	keepTmp = true
 
 	return nil
+}
+
+// createDownloadTempFile opens a new exclusive temporary file in dir for base
+// with mode 0666 (before umask).
+func createDownloadTempFile(dir, base string) (*os.File, error) {
+	for range 16 {
+		var suffix [8]byte
+		if _, err := rand.Read(suffix[:]); err != nil {
+			return nil, err
+		}
+		name := fmt.Sprintf(".%s.%x.tmp", base, suffix)
+		f, err := os.OpenFile(filepath.Join(dir, name), os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o666)
+		if !errors.Is(err, os.ErrExist) {
+			return f, err
+		}
+	}
+	return nil, errors.New("could not create temporary download file")
 }
 
 // databentoDownloadURLAllowed reports whether the API key may be sent to u:
