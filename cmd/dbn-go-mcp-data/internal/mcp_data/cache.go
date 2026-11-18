@@ -4,10 +4,12 @@ package mcp_data
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -18,7 +20,6 @@ import (
 
 	"github.com/NimbleMarkets/dbn-go"
 	"github.com/NimbleMarkets/dbn-go/internal/file"
-	"github.com/NimbleMarkets/dbn-go/internal/mcp_meta"
 	"nimbleterminal.dev/ntduckbox"
 )
 
@@ -108,10 +109,19 @@ func normalizeDateForFilename(s string) string {
 // under {cacheDir}/{dataset}/{schema}. dataset and schema must already be
 // validated names.
 func (s *Server) cacheParquetPath(dataset, schema, symbols, stypeIn, stypeOut, start, end string) string {
-	startNorm := file.SafePathComponent(normalizeDateForFilename(start))
-	endNorm := file.SafePathComponent(normalizeDateForFilename(end))
-	rawSymbols := symbols // hashed as given, so existing hashed names stay stable
-	symbols = file.SafePathComponent(symbols)
+	return filepath.Join(s.cacheDir, dataset, schema, cacheFilename(symbols, stypeIn, stypeOut, start, end, false))
+}
+
+// legacy selects the filename encoding used through v0.11.0. Callers must check
+// that a legacy filename is a single path component before accessing it.
+func cacheFilename(symbols, stypeIn, stypeOut, start, end string, legacy bool) string {
+	startNorm, endNorm := normalizeDateForFilename(start), normalizeDateForFilename(end)
+	rawSymbols := symbols
+	if !legacy {
+		symbols = file.SafePathComponent(symbols)
+		startNorm = file.SafePathComponent(startNorm)
+		endNorm = file.SafePathComponent(endNorm)
+	}
 
 	// Build filename: {symbols}__{stype_in}__{stype_out}__{start}__{end}
 	name := fmt.Sprintf("%s__%s__%s__%s__%s", symbols, stypeIn, stypeOut, startNorm, endNorm)
@@ -143,7 +153,7 @@ func (s *Server) cacheParquetPath(dataset, schema, symbols, stypeIn, stypeOut, s
 		name = truncSymbols + suffix
 	}
 
-	return filepath.Join(s.cacheDir, dataset, schema, name+".parquet")
+	return name + ".parquet"
 }
 
 // CacheManifest is the sidecar JSON manifest written alongside each cached parquet file.
@@ -182,7 +192,10 @@ func writeManifestInRoot(root *os.Root, relParquetPath string, m CacheManifest) 
 	if err != nil {
 		return err
 	}
-	return root.WriteFile(manifestPath(relParquetPath), data, 0644)
+	return atomicCacheWrite(root, manifestPath(relParquetPath), 0644, func(w io.Writer) error {
+		_, err := w.Write(data)
+		return err
+	})
 }
 
 // readManifest reads a sidecar JSON manifest for a parquet cache file.
@@ -214,7 +227,7 @@ func readManifestInRoot(root *os.Root, relParquetPath string) *CacheManifest {
 
 // writeCacheParquet writes sourceFile as Parquet to parquetPath using filesystem
 // operations rooted at s.cacheDir, refusing to follow symlinks outside the cache.
-func (s *Server) writeCacheParquet(sourceFile string, forceZstdInput bool, parquetPath string) error {
+func (s *Server) writeCacheParquet(sourceFile string, forceZstdInput bool, parquetPath string, newEntry *CacheManifest) error {
 	relParquet, ok := cacheRelFilePath(parquetPath, s.cacheDir)
 	if !ok {
 		return fmt.Errorf("refusing to write cache file outside cache dir: %s", parquetPath)
@@ -239,17 +252,31 @@ func (s *Server) writeCacheParquet(sourceFile string, forceZstdInput bool, parqu
 		return fmt.Errorf("refusing to overwrite non-regular cache file: %s", relParquet)
 	}
 
-	outFile, err := root.Create(relParquet)
+	return atomicCacheWrite(root, relParquet, 0666, func(w io.Writer) error {
+		if err := file.WriteDbnFileToParquetWriter(sourceFile, forceZstdInput, w); err != nil {
+			return err
+		}
+		// Publish the identity before the new parquet becomes visible. An
+		// interrupted fetch can leave a sidecar, which lookups ignore without data.
+		if newEntry != nil {
+			return writeManifestInRoot(root, relParquet, *newEntry)
+		}
+		return nil
+	})
+}
+
+func atomicCacheWrite(root *os.Root, dst string, perm os.FileMode, write func(io.Writer) error) error {
+	tmp := filepath.Join(filepath.Dir(dst), ".cache-"+rand.Text()+".tmp")
+	f, err := root.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, perm)
 	if err != nil {
-		return fmt.Errorf("failed to create parquet file: %w", err)
-	}
-	writeErr := file.WriteDbnFileToParquetWriter(sourceFile, forceZstdInput, outFile)
-	closeErr := outFile.Close()
-	if err := errors.Join(writeErr, closeErr); err != nil {
-		_ = root.Remove(relParquet)
 		return err
 	}
-	return nil
+	defer root.Remove(tmp)
+	writeErr := write(f)
+	if err := errors.Join(writeErr, f.Close()); err != nil {
+		return err
+	}
+	return root.Rename(tmp, dst)
 }
 
 // writeCacheManifest writes a sidecar JSON manifest for parquetPath using
@@ -276,100 +303,134 @@ func (s *Server) writeCacheManifest(parquetPath string, m CacheManifest) error {
 	return writeManifestInRoot(root, relParquet, m)
 }
 
-// manifestParquetPath computes the current encoded parquet path for a manifest.
-func (s *Server) manifestParquetPath(dataset, schema string, m *CacheManifest) (string, bool) {
-	if m == nil || len(m.Symbols) == 0 || m.StypeIn == "" || m.Start == "" || m.End == "" {
-		return "", false
+// normalizedQuery orders the symbols and fills the default output symbology
+// omitted by older manifests.
+func (m CacheManifest) normalizedQuery() CacheManifest {
+	m.Symbols = slices.Sorted(slices.Values(m.Symbols))
+	if m.StypeOut == "" {
+		m.StypeOut = dbn.SType_InstrumentId.String()
 	}
-	syms := slices.Clone(m.Symbols)
-	sort.Strings(syms)
-	stypeOut := m.StypeOut
-	if stypeOut == "" {
-		stypeOut = dbn.SType_InstrumentId.String()
-	}
-	return s.cacheParquetPath(dataset, schema, strings.Join(syms, ","), m.StypeIn, stypeOut, m.Start, m.End), true
+	return m
 }
 
-// migrateLegacyCacheEntry migrates any legacy cached parquet file and sidecar
-// manifest in {cacheDir}/{dataset}/{schema} whose manifest matches the request
-// for targetParquetPath. This prevents upgrading an existing v0.11.0 cache (where
-// symbols containing characters like ':' were not percent-encoded) from fetching
-// a duplicate file and double-counting records in the schema's *.parquet view.
-func (s *Server) migrateLegacyCacheEntry(parquetPath string, p *mcp_meta.CommonParams) {
-	if p == nil {
-		return
+func (m CacheManifest) sameQuery(other CacheManifest) bool {
+	return m.StypeIn == other.StypeIn && m.StypeOut == other.StypeOut &&
+		m.Start == other.Start && m.End == other.End && slices.Equal(m.Symbols, other.Symbols)
+}
+
+func (m CacheManifest) filename(legacy bool) string {
+	return cacheFilename(strings.Join(m.Symbols, ","), m.StypeIn, m.StypeOut, m.Start, m.End, legacy)
+}
+
+// entryManifest distinguishes a missing data file from one whose ownership
+// cannot be verified. Never replace or report the latter as a hit.
+func entryManifest(root *os.Root, path string) (*CacheManifest, error) {
+	info, err := root.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
 	}
-	relTarget, ok := cacheRelFilePath(parquetPath, s.cacheDir)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("non-regular cache entry %q", path)
+	}
+	m := readManifestInRoot(root, path)
+	if m == nil || len(m.Symbols) == 0 || m.StypeIn == "" || m.Start == "" || m.End == "" {
+		return nil, fmt.Errorf("cannot verify query identity for cache entry %q: missing or invalid manifest", path)
+	}
+	q := m.normalizedQuery()
+	return &q, nil
+}
+
+// promoteLegacy moves a verified legacy file to its encoded name. If another
+// literal percent-encoded symbol occupies that name, move its file first.
+func promoteLegacy(root *os.Root, src string, owner CacheManifest, moving map[string]bool) error {
+	dst := owner.filename(false)
+	if !filepath.IsLocal(dst) || filepath.Base(dst) != dst || src != owner.filename(true) || src == dst || moving[src] {
+		return fmt.Errorf("conflicting cache entry at %q", src)
+	}
+	moving[src] = true
+	existing, err := entryManifest(root, dst)
+	if err != nil {
+		return err
+	}
+	if existing != nil && !owner.sameQuery(*existing) {
+		if err := promoteLegacy(root, dst, *existing, moving); err != nil {
+			return err
+		}
+		existing = nil
+	}
+	if existing == nil {
+		// Publish the identity before moving the data. A failed rename leaves
+		// the original pair available for retry.
+		if err := writeManifestInRoot(root, dst, owner); err != nil {
+			return err
+		}
+		if err := root.Rename(src, dst); err != nil {
+			return err
+		}
+	} else if err := root.Remove(src); err != nil {
+		return err
+	}
+	return root.Remove(manifestPath(src))
+}
+
+// lookupCacheEntry touches only the requested filename and its precise legacy
+// counterpart. The caller holds s.mu while moving pairs or publishing a fetch.
+func (s *Server) lookupCacheEntry(path string, want CacheManifest) (os.FileInfo, error) {
+	rel, ok := cacheRelFilePath(path, s.cacheDir)
 	if !ok {
-		return
+		return nil, fmt.Errorf("invalid cache path %q", path)
 	}
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
 	root, err := os.OpenRoot(s.cacheDir)
 	if err != nil {
-		return
+		return nil, err
 	}
 	defer root.Close()
-
-	relSchemaDir := filepath.Dir(relTarget)
-	if !isRealSchemaDirInRoot(root, relSchemaDir) {
-		return
+	dir := filepath.Dir(rel)
+	schema, err := root.OpenRoot(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
 	}
-	dirFile, err := root.Open(relSchemaDir)
 	if err != nil {
-		return
+		return nil, err
 	}
-	entries, err := dirFile.ReadDir(-1)
-	dirFile.Close()
+	defer schema.Close()
+	if !isRealSchemaDirInRoot(root, dir) {
+		return nil, fmt.Errorf("refusing symlinked cache directory %q", dir)
+	}
+	name := filepath.Base(rel)
+	existing, err := entryManifest(schema, name)
 	if err != nil {
-		return
+		return nil, err
+	}
+	if existing != nil && !want.sameQuery(*existing) {
+		if err := promoteLegacy(schema, name, *existing, make(map[string]bool)); err != nil {
+			return nil, err
+		}
+		existing = nil
 	}
 
-	wantSymbols := slices.Clone(p.Symbols)
-	sort.Strings(wantSymbols)
-	targetBase := filepath.Base(relTarget)
-	migrated := false
-
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".parquet") || entry.Name() == targetBase {
-			continue
+	legacy := want.filename(true)
+	if legacy != name && filepath.IsLocal(legacy) && filepath.Base(legacy) == legacy {
+		// A literal legacy name may belong to a different already-encoded
+		// query. Only migrate a candidate with a matching sidecar.
+		owner, err := entryManifest(schema, legacy)
+		if err != nil {
+			return nil, err
 		}
-		relCandidate := filepath.Join(relSchemaDir, entry.Name())
-		m := readManifestInRoot(root, relCandidate)
-		if m == nil {
-			continue
-		}
-		if m.Start != p.StartStr || m.End != p.EndStr || m.StypeIn != p.StypeIn.String() {
-			continue
-		}
-		gotSymbols := slices.Clone(m.Symbols)
-		sort.Strings(gotSymbols)
-		if !slices.Equal(gotSymbols, wantSymbols) {
-			continue
-		}
-		if wantPath, ok := s.manifestParquetPath(p.Dataset, p.SchemaStr, m); !ok || wantPath != parquetPath {
-			continue
-		}
-
-		if _, statErr := root.Lstat(relTarget); errors.Is(statErr, os.ErrNotExist) {
-			if err := root.Rename(relCandidate, relTarget); err == nil {
-				_ = root.Rename(manifestPath(relCandidate), manifestPath(relTarget))
-				migrated = true
+		if owner != nil && want.sameQuery(*owner) {
+			if err := promoteLegacy(schema, legacy, *owner, make(map[string]bool)); err != nil {
+				return nil, err
 			}
-		} else if statErr == nil {
-			// Target already exists; remove the duplicate legacy entry so *.parquet does not double-count.
-			if err := root.Remove(relCandidate); err == nil {
-				_ = root.Remove(manifestPath(relCandidate))
-				migrated = true
-			}
+			existing = owner
 		}
 	}
-
-	if migrated {
-		s.refreshViewForSchema(p.Dataset, p.SchemaStr)
+	if existing == nil {
+		return nil, nil
 	}
+	return schema.Stat(name)
 }
 
 const (

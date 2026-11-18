@@ -78,20 +78,22 @@ func writeDbnScannerAsParquet(dbnScanner *dbn.DbnScanner, metadata *dbn.Metadata
 		return fmt.Errorf("no converter for schema %s", metadata.Schema.String())
 	}
 
-	pw := pqfile.NewParquetWriter(outfile, pqGroupNode, pqfile.WithWriterProps(pwProperties))
-	defer pw.Close()
+	// Arrow closes sinks implementing io.Closer. The caller owns outfile.
+	pw, err := pqfile.NewParquetWriterWithError(struct{ io.Writer }{outfile}, pqGroupNode, pqfile.WithWriterProps(pwProperties))
+	if err != nil {
+		return err
+	}
 
 	rgw, err := pw.AppendBufferedRowGroupChecked()
 	if err != nil {
-		return fmt.Errorf("failed to append row group: %w", err)
+		return errors.Join(fmt.Errorf("failed to append row group: %w", err), pw.Close())
 	}
 
 	errWrite := scanAndWriteParquet(dbnScanner, rgw, dbnSymbolMap)
 
 	// Flush and close the parquet writer
 	errClose := rgw.Close()
-	errFlush := pw.FlushWithFooter()
-	return errors.Join(errWrite, errClose, errFlush)
+	return errors.Join(errWrite, errClose, pw.Close())
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -1250,8 +1252,11 @@ func WritePublishersAsParquet(publishers []dbn_hist.PublisherDetail, forceZstdIn
 		parquet.WithVersion(parquet.V2_LATEST),
 		parquet.WithCompression(compress.Codecs.Snappy))
 	pqGroupNode := ParquetGroupNode_Publisher()
-	pw := pqfile.NewParquetWriter(outfile, pqGroupNode, pqfile.WithWriterProps(pwProperties))
-	defer pw.Close()
+	// Arrow closes sinks implementing io.Closer. The caller owns outfile.
+	pw, err := pqfile.NewParquetWriterWithError(struct{ io.Writer }{outfile}, pqGroupNode, pqfile.WithWriterProps(pwProperties))
+	if err != nil {
+		return err
+	}
 
 	// Write the publishers
 	rgw, err := pw.AppendBufferedRowGroupChecked()
@@ -1268,8 +1273,7 @@ func WritePublishersAsParquet(publishers []dbn_hist.PublisherDetail, forceZstdIn
 
 	// Flush and close the parquet writer
 	errClose := rgw.Close()
-	errFlush := pw.FlushWithFooter()
-	return errors.Join(errWrite, errClose, errFlush)
+	return errors.Join(errWrite, errClose, pw.Close())
 }
 
 // ParquetGroupNode_Publisher returns the Parquet Schema's Group Node for DBN Publishers.

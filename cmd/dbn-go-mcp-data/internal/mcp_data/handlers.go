@@ -94,17 +94,17 @@ func (s *Server) fetchRangeResultText(status, viewName, parquetPath string, file
 	return string(jbytes), nil
 }
 
-func (s *Server) cachedFetchRangeResult(parquetPath, viewName string, p *mcp_meta.CommonParams, symbolsStr string) (string, bool, error) {
-	s.migrateLegacyCacheEntry(parquetPath, p)
-
-	info, err := os.Stat(parquetPath)
+func (s *Server) cachedFetchRangeResult(parquetPath, viewName string, p *mcp_meta.CommonParams, symbolsStr string, want CacheManifest, force bool) (string, bool, error) {
+	s.mu.Lock()
+	info, err := s.lookupCacheEntry(parquetPath, want)
+	s.mu.Unlock()
 	if err != nil {
-		if os.IsNotExist(err) {
-			return "", false, nil
-		}
-		return "", false, fmt.Errorf("failed to stat cache file: %w", err)
+		return "", false, fmt.Errorf("failed to look up cache entry: %w", err)
 	}
 
+	if info == nil || force {
+		return "", false, nil
+	}
 	recordCount := s.countParquetRecords(parquetPath)
 	text, err := s.fetchRangeResultText("cache_hit", viewName, parquetPath, info.Size(), recordCount, 0.0, p, symbolsStr)
 	if err != nil {
@@ -150,15 +150,13 @@ func (s *Server) fetchRangeHandler(ctx context.Context, request mcp.CallToolRequ
 	viewName := p.Dataset + "/" + p.SchemaStr
 
 	force := request.GetBool("force", false)
-	resultText, err := s.fetchRangeOnce(parquetPath, func() (string, error) {
-		if !force {
-			if text, ok, err := s.cachedFetchRangeResult(parquetPath, viewName, p, symbolsStr); err != nil {
-				return "", err
-			} else if ok {
-				return text, nil
-			}
-		} else {
-			s.migrateLegacyCacheEntry(parquetPath, p)
+	want := CacheManifest{Symbols: p.Symbols, StypeIn: p.StypeIn.String(), StypeOut: stypeOutStr, Start: p.StartStr, End: p.EndStr}
+	// Coalesce identical requests only, including when distinct request
+	// identities happen to map to the same cache filename.
+	key := fmt.Sprintf("%t:%q", force, []string{p.Dataset, p.SchemaStr, symbolsStr, want.StypeIn, want.StypeOut, want.Start, want.End})
+	resultText, err := s.fetchRangeOnce(key, func() (string, error) {
+		if text, hit, err := s.cachedFetchRangeResult(parquetPath, viewName, p, symbolsStr, want, force); err != nil || hit {
+			return text, err
 		}
 
 		metaParams := p.MetadataQueryParams()
@@ -212,12 +210,20 @@ func (s *Server) fetchRangeHandler(ctx context.Context, request mcp.CallToolRequ
 		}
 
 		s.mu.Lock()
-		if err := s.writeCacheParquet(tmpPath, true, parquetPath); err != nil {
-			s.mu.Unlock()
+		defer s.mu.Unlock()
+		// Another request may have filled this path while the download ran.
+		prior, err := s.lookupCacheEntry(parquetPath, want)
+		if err != nil {
+			return "", err
+		}
+		var newEntry *CacheManifest
+		if prior == nil {
+			newEntry = &want
+		}
+		if err := s.writeCacheParquet(tmpPath, true, parquetPath, newEntry); err != nil {
 			return "", fmt.Errorf("failed to write parquet: %w", err)
 		}
 		s.refreshViewForSchema(p.Dataset, p.SchemaStr)
-		s.mu.Unlock()
 
 		var fileSize int64
 		if info, err := os.Stat(parquetPath); err == nil {
@@ -225,16 +231,9 @@ func (s *Server) fetchRangeHandler(ctx context.Context, request mcp.CallToolRequ
 		}
 		recordCount := s.countParquetRecords(parquetPath)
 
-		if err := s.writeCacheManifest(parquetPath, CacheManifest{
-			Symbols:     p.Symbols,
-			StypeIn:     p.StypeIn.String(),
-			StypeOut:    stypeOutStr,
-			Start:       p.StartStr,
-			End:         p.EndStr,
-			RecordCount: recordCount,
-			Cost:        cost,
-		}); err != nil {
-			s.Logger.Warn("failed to write cache manifest", "error", err)
+		want.RecordCount, want.Cost = recordCount, cost
+		if err := s.writeCacheManifest(parquetPath, want); err != nil {
+			return "", fmt.Errorf("failed to write cache manifest: %w", err)
 		}
 
 		text, err := s.fetchRangeResultText("cached", viewName, parquetPath, fileSize, recordCount, cost, p, symbolsStr)

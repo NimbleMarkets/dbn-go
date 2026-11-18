@@ -3,6 +3,7 @@
 package mcp_data
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -1201,7 +1202,7 @@ func TestWriteCacheParquetAndManifest_RefusesSymlinkOutsideCache(t *testing.T) {
 	}
 
 	parquetPath := s.cacheParquetPath("XNAS.ITCH", "ohlcv-1s", "AAPL", "raw_symbol", "instrument_id", "2020-12-28", "2020-12-29")
-	if err := s.writeCacheParquet("../../../../tests/data/test_data.ohlcv-1s.dbn", false, parquetPath); err == nil {
+	if err := s.writeCacheParquet("../../../../tests/data/test_data.ohlcv-1s.dbn", false, parquetPath, nil); err == nil {
 		t.Fatal("writeCacheParquet succeeded through symlinked schema dir, want error")
 	}
 	if err := s.writeCacheManifest(parquetPath, CacheManifest{Symbols: []string{"AAPL"}}); err == nil {
@@ -1258,7 +1259,7 @@ func TestLegacyCacheMigration_AvoidsDoubleCountingAndCacheMiss(t *testing.T) {
 		StartStr:  "2020-12-28",
 		EndStr:    "2020-12-29",
 	}
-	text, hit, err := s.cachedFetchRangeResult(newParquet, "GLBX.MDP3/ohlcv-1s", params, "ES:BF")
+	text, hit, err := s.cachedFetchRangeResult(newParquet, "GLBX.MDP3/ohlcv-1s", params, "ES:BF", CacheManifest{Symbols: params.Symbols, StypeIn: "raw_symbol", StypeOut: "instrument_id", Start: params.StartStr, End: params.EndStr}, false)
 	if err != nil {
 		t.Fatalf("cachedFetchRangeResult failed: %v", err)
 	}
@@ -1289,5 +1290,104 @@ func TestLegacyCacheMigration_AvoidsDoubleCountingAndCacheMiss(t *testing.T) {
 	}
 	if res != "n\n2\n" {
 		t.Errorf("row count = %q, want %q", res, "n\n2\n")
+	}
+}
+
+func TestCacheParquetRefreshPreservesPreviousData(t *testing.T) {
+	s := testServerWithDB(t)
+	dir := filepath.Join(s.cacheDir, "XNAS.ITCH", "ohlcv-1s")
+	m := CacheManifest{Symbols: []string{"AAPL"}, StypeIn: "raw_symbol", StypeOut: "instrument_id", Start: "2020-12-28", End: "2020-12-29"}
+	path := filepath.Join(dir, m.filename(false))
+	src := "../../../../tests/data/test_data.ohlcv-1s.dbn"
+	if err := s.writeCacheParquet(src, false, path, &m); err != nil {
+		t.Fatal(err)
+	}
+	if rows := s.countParquetRecords(path); rows != 2 {
+		t.Fatalf("fresh write has %d rows, want 2", rows)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.writeCacheParquet(filepath.Join(t.TempDir(), "missing.dbn"), false, path, nil); err == nil {
+		t.Fatal("expected refresh to fail")
+	}
+	after, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("failed refresh changed previous parquet: %v", err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 2 {
+		t.Fatalf("expected parquet and sidecar only, got %v, %v", entries, err)
+	}
+	if err := s.writeCacheParquet(src, false, path, nil); err != nil {
+		t.Fatalf("retry refresh: %v", err)
+	}
+}
+
+func TestCacheLookupDisplacesPercentEncodedLegacyOwner(t *testing.T) {
+	s := testServer(t)
+	dir := filepath.Join(s.cacheDir, "GLBX.MDP3", "trades")
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	want := CacheManifest{Symbols: []string{"A:B"}, StypeIn: "raw_symbol", StypeOut: "instrument_id", Start: "2020-12-28", End: "2020-12-29"}
+	literal := want
+	literal.Symbols = []string{"A%3AB"}
+	path := filepath.Join(dir, want.filename(false))
+	if err := os.WriteFile(path, []byte("literal percent symbol"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeManifest(path, literal); err != nil {
+		t.Fatal(err)
+	}
+	info, err := s.lookupCacheEntry(path, want)
+	if err != nil || info != nil {
+		t.Fatalf("lookup returned wrong owner: %v, %v", info, err)
+	}
+	moved := filepath.Join(dir, literal.filename(false))
+	b, err := os.ReadFile(moved)
+	if err != nil || string(b) != "literal percent symbol" {
+		t.Fatalf("lost legacy data: %v", err)
+	}
+	info, err = s.lookupCacheEntry(moved, literal)
+	if err != nil || info == nil {
+		t.Fatalf("missing literal symbol hit: %v, %v", info, err)
+	}
+}
+
+func TestCacheLookupChecksOnlyCandidateNames(t *testing.T) {
+	s := testServer(t)
+	dir := filepath.Join(s.cacheDir, "GLBX.MDP3", "trades")
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	want := CacheManifest{Symbols: []string{"AAPL"}, StypeIn: "raw_symbol", StypeOut: "instrument_id", Start: "2020-12-28", End: "2020-12-29"}
+	unrelated := filepath.Join(dir, "unrelated.parquet")
+	if err := os.WriteFile(unrelated, []byte("keep"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeManifest(unrelated, want); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, want.filename(false))
+	info, err := s.lookupCacheEntry(path, want)
+	if info != nil || err != nil {
+		t.Fatalf("unrelated file treated as legacy candidate: %v, %v", info, err)
+	}
+	if err := os.WriteFile(path, []byte("unknown"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.lookupCacheEntry(path, want); err == nil {
+		t.Fatal("accepted entry with no manifest")
+	}
+	if err := writeManifest(path, want); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := s.lookupCacheEntry(path, want); info == nil || err != nil {
+		t.Fatalf("expected cache hit: %v, %v", info, err)
+	}
+	if _, err := os.Stat(unrelated); err != nil {
+		t.Fatal("lookup removed unrelated file", err)
 	}
 }
