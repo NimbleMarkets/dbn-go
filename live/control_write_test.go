@@ -291,3 +291,54 @@ func TestStopInterruptsBlockedStartWrite(t *testing.T) {
 		t.Fatal("Stop did not interrupt blocked Start write")
 	}
 }
+
+// The connection would accept another write after its transient failure. Hold
+// the failing write until a second control request has been launched.
+type interruptedControlConn struct {
+	scriptedConn
+	calls        int
+	failAt       int
+	partialBytes int
+	entered      chan struct{}
+	release      chan struct{}
+}
+
+func (c *interruptedControlConn) Write(p []byte) (int, error) {
+	c.calls++
+	if c.calls == c.failAt {
+		close(c.entered)
+		<-c.release
+		return c.partialBytes, io.ErrUnexpectedEOF
+	}
+	return c.scriptedConn.Write(p)
+}
+
+func TestIncompleteControlWriteInvalidatesConnection(t *testing.T) {
+	for _, tc := range []struct {
+		name                 string
+		failAt, partialBytes int
+	}{
+		{"unfinished first line", 1, 3},
+		{"unfinished sequence", 2, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			conn := &interruptedControlConn{failAt: tc.failAt, partialBytes: tc.partialBytes, entered: make(chan struct{}), release: make(chan struct{})}
+			c := unsubscribeClient(conn)
+			first := make(chan error, 1)
+			go func() { first <- c.Subscribe(SubscriptionRequestMsg{Schema: "trades", Symbols: numberedSymbols(501)}) }()
+			<-conn.entered
+			next := make(chan error, 1)
+			go func() { next <- c.Start() }()
+			close(conn.release)
+			if err := <-first; !errors.Is(err, io.ErrUnexpectedEOF) {
+				t.Fatalf("subscribe: %v", err)
+			}
+			if err := <-next; !errors.Is(err, ErrNotConnected) {
+				t.Fatalf("queued Start: %v", err)
+			}
+			if !conn.closed || conn.calls != tc.failAt {
+				t.Fatalf("closed=%t, writes=%d", conn.closed, conn.calls)
+			}
+		})
+	}
+}

@@ -281,9 +281,9 @@ func (c *LiveClient) Subscribe(sub SubscriptionRequestMsg) error {
 			return err
 		}
 	}
-	err := c.sendChunkedSymbols("subscribe", sub.Symbols, func(symbols []string, partial bool) []byte {
+	err := c.sendChunkedSymbols("subscribe", sub.Symbols, sub.Partial, func(symbols []string, partial bool) []byte {
 		chunk := sub // copy; the caller's request is left as is
-		chunk.Symbols, chunk.Partial = symbols, partial || sub.Partial
+		chunk.Symbols, chunk.Partial = symbols, partial
 		return chunk.Encode()
 	})
 	if err != nil {
@@ -327,9 +327,9 @@ func (c *LiveClient) Unsubscribe(unsub UnsubscriptionRequestMsg) error {
 			return err
 		}
 	}
-	err := c.sendChunkedSymbols("unsubscribe", unsub.Symbols, func(symbols []string, partial bool) []byte {
+	err := c.sendChunkedSymbols("unsubscribe", unsub.Symbols, unsub.Partial, func(symbols []string, partial bool) []byte {
 		chunk := unsub // copy; the caller's request is left as is
-		chunk.Symbols, chunk.Partial = symbols, partial || unsub.Partial
+		chunk.Symbols, chunk.Partial = symbols, partial
 		return chunk.Encode()
 	})
 	if err != nil {
@@ -347,8 +347,8 @@ func (c *LiveClient) Unsubscribe(unsub UnsubscriptionRequestMsg) error {
 
 // sendChunkedSymbols sends a subscribe or unsubscribe request as one control
 // message per MaxSymbolsPerControlMessage symbols. encode builds the message
-// for one chunk; partial is true for every chunk but the last (is_last=0).
-func (c *LiveClient) sendChunkedSymbols(what string, symbols []string, encode func(symbols []string, partial bool) []byte) error {
+// for one chunk. The last chunk retains the caller's partial flag.
+func (c *LiveClient) sendChunkedSymbols(what string, symbols []string, partialLast bool, encode func(symbols []string, partial bool) []byte) error {
 	// The gateway joins an is_last=0 message with the next control message it
 	// receives, so nothing else may be written until the request is complete.
 	c.writeMu.Lock()
@@ -363,10 +363,16 @@ func (c *LiveClient) sendChunkedSymbols(what string, symbols []string, encode fu
 		chunk := symbols[:min(len(symbols), MaxSymbolsPerControlMessage)]
 		sent := total - len(symbols)
 		symbols = symbols[len(chunk):]
-		msg := encode(chunk, len(symbols) > 0)
+		partial := len(symbols) > 0 || partialLast
+		msg := encode(chunk, partial)
 		if n, err := writeFull(conn, msg); err != nil {
 			if n == len(msg) {
 				sent += len(chunk)
+			}
+			// A partial line or unfinished chunk sequence cannot be followed
+			// by another request, even if the write error was transient.
+			if (n > 0 && n < len(msg)) || (sent > 0 && (sent < total || partial)) {
+				_ = c.Stop()
 			}
 			if sent > 0 && sent < total {
 				err = &PartialSendError{SymbolsSent: sent, SymbolsTotal: total, Err: err}
@@ -612,8 +618,7 @@ func generateCramReply(apiKey string, challengeKey string) string {
 // PartialSendError is returned by Subscribe and Unsubscribe when a request
 // that was split across several control messages failed after some of them
 // were sent. The gateway has received SymbolsSent symbols in messages marked
-// is_last=0 and is waiting for the rest, so the connection should not be
-// reused for further requests.
+// is_last=0 and is waiting for the rest, so the client closes the connection before another request can write.
 type PartialSendError struct {
 	SymbolsSent  int   // Symbols in the messages that were fully sent
 	SymbolsTotal int   // Symbols in the whole request
