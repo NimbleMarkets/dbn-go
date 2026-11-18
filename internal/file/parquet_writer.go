@@ -13,6 +13,7 @@ import (
 	"github.com/apache/arrow-go/v18/parquet/compress"
 	pqfile "github.com/apache/arrow-go/v18/parquet/file"
 	pqschema "github.com/apache/arrow-go/v18/parquet/schema"
+	"github.com/klauspost/compress/zstd"
 )
 
 func WriteDbnFileAsParquet(sourceFile string, forceZstdInput bool, destFile string) error {
@@ -45,6 +46,13 @@ func WriteDbnFileAsParquet(sourceFile string, forceZstdInput bool, destFile stri
 	return writeDbnScannerAsParquet(dbnScanner, metadata, dbnSymbolMap, outfile)
 }
 
+// ParquetWriterVersion identifies the Parquet layout this package writes.
+// Increment it whenever the same DBN input would produce different Parquet
+// output (a column added, removed, retyped, or encoded differently), so that
+// callers which keep the source DBN can tell their Parquet files are stale and
+// rebuild them. Files written through v0.11.0 carry no version.
+const ParquetWriterVersion = 1
+
 // WriteDbnFileToParquetWriter converts a DBN file into Parquet format written to outfile.
 func WriteDbnFileToParquetWriter(sourceFile string, forceZstdInput bool, outfile io.Writer) error {
 	dbnFile, dbnCloser, err := dbn.MakeCompressedReader(sourceFile, forceZstdInput)
@@ -53,7 +61,26 @@ func WriteDbnFileToParquetWriter(sourceFile string, forceZstdInput bool, outfile
 	}
 	defer dbnCloser.Close()
 
-	dbnScanner := dbn.NewDbnScanner(dbnFile)
+	return writeDbnReaderAsParquet(dbnFile, outfile)
+}
+
+// WriteDbnReaderToParquetWriter converts the DBN stream in dbnReader into
+// Parquet format written to outfile. Set zstdInput when the stream is
+// zstd-compressed.
+func WriteDbnReaderToParquetWriter(dbnReader io.Reader, zstdInput bool, outfile io.Writer) error {
+	if zstdInput {
+		zr, err := zstd.NewReader(dbnReader)
+		if err != nil {
+			return err
+		}
+		defer zr.Close()
+		dbnReader = zr
+	}
+	return writeDbnReaderAsParquet(dbnReader, outfile)
+}
+
+func writeDbnReaderAsParquet(dbnReader io.Reader, outfile io.Writer) error {
+	dbnScanner := dbn.NewDbnScanner(dbnReader)
 	metadata, err := dbnScanner.Metadata()
 	if err != nil {
 		return fmt.Errorf("failed to read metadata %w", err)
