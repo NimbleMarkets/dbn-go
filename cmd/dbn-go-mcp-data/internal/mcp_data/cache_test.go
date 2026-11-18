@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/NimbleMarkets/dbn-go"
 	"github.com/NimbleMarkets/dbn-go/internal/file"
 	"github.com/NimbleMarkets/dbn-go/internal/mcp_meta"
 	"github.com/duckdb/duckdb-go/v2"
@@ -1129,5 +1130,164 @@ func TestCacheParquetPath_DatesCannotEscapeSchemaDir(t *testing.T) {
 	path := s.cacheParquetPath("XNAS.ITCH", "trades", "AAPL", "raw_symbol", "instrument_id", "2024/../../x", "../../y")
 	if got := filepath.Dir(path); got != wantDir {
 		t.Errorf("file placed in %q, want %q", got, wantDir)
+	}
+}
+
+func TestClearCache_NeverFollowsSymlinksOutsideCache(t *testing.T) {
+	for _, filter := range []struct {
+		name, dataset, schema string
+	}{
+		{"dataset_and_schema", "XNAS.ITCH", "trades"},
+		{"dataset_only", "XNAS.ITCH", ""},
+		{"schema_only", "", "trades"},
+		{"unfiltered", "", ""},
+	} {
+		for _, linkKind := range []string{"schema_symlink", "dataset_symlink"} {
+			t.Run(filter.name+"_"+linkKind, func(t *testing.T) {
+				s := testServer(t)
+				outside := t.TempDir()
+				outsideSchema := outside
+				if linkKind == "dataset_symlink" {
+					outsideSchema = filepath.Join(outside, "trades")
+					if err := os.MkdirAll(outsideSchema, 0755); err != nil {
+						t.Fatal(err)
+					}
+				}
+				outsideParquet := filepath.Join(outsideSchema, "victim.parquet")
+				outsideJSON := filepath.Join(outsideSchema, "victim.json")
+				if err := os.WriteFile(outsideParquet, []byte("keep"), 0644); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(outsideJSON, []byte("{}"), 0644); err != nil {
+					t.Fatal(err)
+				}
+
+				if linkKind == "schema_symlink" {
+					dsDir := filepath.Join(s.cacheDir, "XNAS.ITCH")
+					if err := os.MkdirAll(dsDir, 0755); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Symlink(outside, filepath.Join(dsDir, "trades")); err != nil {
+						t.Skipf("symlink creation unavailable: %v", err)
+					}
+				} else {
+					if err := os.Symlink(outside, filepath.Join(s.cacheDir, "XNAS.ITCH")); err != nil {
+						t.Skipf("symlink creation unavailable: %v", err)
+					}
+				}
+
+				if removed := s.clearCache(filter.dataset, filter.schema); removed != 0 {
+					t.Errorf("clearCache removed %d files through symlink, want 0", removed)
+				}
+				for _, p := range []string{outsideParquet, outsideJSON} {
+					if _, err := os.Stat(p); err != nil {
+						t.Errorf("outside file %s was deleted through symlink", p)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestWriteCacheParquetAndManifest_RefusesSymlinkOutsideCache(t *testing.T) {
+	s := testServer(t)
+	outside := t.TempDir()
+	dsDir := filepath.Join(s.cacheDir, "XNAS.ITCH")
+	if err := os.MkdirAll(dsDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(dsDir, "ohlcv-1s")); err != nil {
+		t.Skipf("symlink creation unavailable: %v", err)
+	}
+
+	parquetPath := s.cacheParquetPath("XNAS.ITCH", "ohlcv-1s", "AAPL", "raw_symbol", "instrument_id", "2020-12-28", "2020-12-29")
+	if err := s.writeCacheParquet("../../../../tests/data/test_data.ohlcv-1s.dbn", false, parquetPath); err == nil {
+		t.Fatal("writeCacheParquet succeeded through symlinked schema dir, want error")
+	}
+	if err := s.writeCacheManifest(parquetPath, CacheManifest{Symbols: []string{"AAPL"}}); err == nil {
+		t.Fatal("writeCacheManifest succeeded through symlinked schema dir, want error")
+	}
+	entries, err := os.ReadDir(outside)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Errorf("files written to outside dir via symlink: %v", entries)
+	}
+}
+
+func TestLegacyCacheMigration_AvoidsDoubleCountingAndCacheMiss(t *testing.T) {
+	s := testServer(t)
+	schemaDir := filepath.Join(s.cacheDir, "GLBX.MDP3", "ohlcv-1s")
+	if err := os.MkdirAll(schemaDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate a v0.11.0 cache file for a symbol containing ':' (unencoded on Linux/macOS).
+	legacyParquet := filepath.Join(schemaDir, "ES:BF__raw_symbol__instrument_id__20201228__20201229.parquet")
+	if err := file.WriteDbnFileAsParquet("../../../../tests/data/test_data.ohlcv-1s.dbn", false, legacyParquet); err != nil {
+		t.Fatalf("failed to write legacy parquet: %v", err)
+	}
+	if err := writeManifest(legacyParquet, CacheManifest{
+		Symbols:     []string{"ES:BF"},
+		StypeIn:     "raw_symbol",
+		StypeOut:    "instrument_id",
+		Start:       "2020-12-28",
+		End:         "2020-12-29",
+		RecordCount: 2,
+		Cost:        0.01,
+	}); err != nil {
+		t.Fatalf("failed to write legacy manifest: %v", err)
+	}
+
+	if err := s.InitCache(); err != nil {
+		t.Fatalf("InitCache failed: %v", err)
+	}
+	t.Cleanup(func() { s.Close() })
+
+	newParquet := s.cacheParquetPath("GLBX.MDP3", "ohlcv-1s", "ES:BF", "raw_symbol", "instrument_id", "2020-12-28", "2020-12-29")
+	if newParquet == legacyParquet {
+		t.Fatalf("expected encoded path to differ from legacy path %q", legacyParquet)
+	}
+
+	params := &mcp_meta.CommonParams{
+		Dataset:   "GLBX.MDP3",
+		SchemaStr: "ohlcv-1s",
+		Symbols:   []string{"ES:BF"},
+		StypeIn:   dbn.SType_RawSymbol,
+		StartStr:  "2020-12-28",
+		EndStr:    "2020-12-29",
+	}
+	text, hit, err := s.cachedFetchRangeResult(newParquet, "GLBX.MDP3/ohlcv-1s", params, "ES:BF")
+	if err != nil {
+		t.Fatalf("cachedFetchRangeResult failed: %v", err)
+	}
+	if !hit {
+		t.Fatal("expected legacy cache entry to be migrated and produce a cache hit")
+	}
+	if !strings.Contains(text, `"status":"cache_hit"`) {
+		t.Errorf("unexpected response: %s", text)
+	}
+
+	if _, err := os.Stat(legacyParquet); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("legacy parquet %s still exists after migration", legacyParquet)
+	}
+	if _, err := os.Stat(manifestPath(legacyParquet)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("legacy manifest %s still exists after migration", manifestPath(legacyParquet))
+	}
+	if _, err := os.Stat(newParquet); err != nil {
+		t.Errorf("migrated parquet %s missing: %v", newParquet, err)
+	}
+	if _, err := os.Stat(manifestPath(newParquet)); err != nil {
+		t.Errorf("migrated manifest %s missing: %v", manifestPath(newParquet), err)
+	}
+
+	// Verify the view glob only sees the single migrated file (2 rows, not 4).
+	res, err := s.queryDuckDB(`SELECT count(*) AS n FROM "GLBX.MDP3/ohlcv-1s"`, queryDuckDBOptions{})
+	if err != nil {
+		t.Fatalf("queryDuckDB failed: %v", err)
+	}
+	if res != "n\n2\n" {
+		t.Errorf("row count = %q, want %q", res, "n\n2\n")
 	}
 }

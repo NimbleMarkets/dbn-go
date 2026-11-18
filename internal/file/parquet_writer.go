@@ -42,6 +42,32 @@ func WriteDbnFileAsParquet(sourceFile string, forceZstdInput bool, destFile stri
 	}
 	defer outfileCloser()
 
+	return writeDbnScannerAsParquet(dbnScanner, metadata, dbnSymbolMap, outfile)
+}
+
+// WriteDbnFileToParquetWriter converts a DBN file into Parquet format written to outfile.
+func WriteDbnFileToParquetWriter(sourceFile string, forceZstdInput bool, outfile io.Writer) error {
+	dbnFile, dbnCloser, err := dbn.MakeCompressedReader(sourceFile, forceZstdInput)
+	if err != nil {
+		return err
+	}
+	defer dbnCloser.Close()
+
+	dbnScanner := dbn.NewDbnScanner(dbnFile)
+	metadata, err := dbnScanner.Metadata()
+	if err != nil {
+		return fmt.Errorf("failed to read metadata %w", err)
+	}
+
+	dbnSymbolMap := dbn.NewTsSymbolMap()
+	if err := dbnSymbolMap.FillFromMetadata(metadata); err != nil {
+		return fmt.Errorf("failed to fill symbol map: %w", err)
+	}
+
+	return writeDbnScannerAsParquet(dbnScanner, metadata, dbnSymbolMap, outfile)
+}
+
+func writeDbnScannerAsParquet(dbnScanner *dbn.DbnScanner, metadata *dbn.Metadata, dbnSymbolMap *dbn.TsSymbolMap, outfile io.Writer) error {
 	pwProperties := parquet.NewWriterProperties(
 		parquet.WithVersion(parquet.V2_LATEST),
 		parquet.WithCompression(compress.Codecs.Snappy))

@@ -7,13 +7,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 
 	"github.com/NimbleMarkets/dbn-go"
 	dbn_hist "github.com/NimbleMarkets/dbn-go/hist"
-	"github.com/NimbleMarkets/dbn-go/internal/file"
 	"github.com/NimbleMarkets/dbn-go/internal/mcp_meta"
 	"github.com/mark3labs/mcp-go/mcp"
 	"nimbleterminal.dev/ntduckbox"
@@ -97,6 +95,8 @@ func (s *Server) fetchRangeResultText(status, viewName, parquetPath string, file
 }
 
 func (s *Server) cachedFetchRangeResult(parquetPath, viewName string, p *mcp_meta.CommonParams, symbolsStr string) (string, bool, error) {
+	s.migrateLegacyCacheEntry(parquetPath, p)
+
 	info, err := os.Stat(parquetPath)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -157,6 +157,8 @@ func (s *Server) fetchRangeHandler(ctx context.Context, request mcp.CallToolRequ
 			} else if ok {
 				return text, nil
 			}
+		} else {
+			s.migrateLegacyCacheEntry(parquetPath, p)
 		}
 
 		metaParams := p.MetadataQueryParams()
@@ -210,11 +212,7 @@ func (s *Server) fetchRangeHandler(ctx context.Context, request mcp.CallToolRequ
 		}
 
 		s.mu.Lock()
-		if err := os.MkdirAll(filepath.Dir(parquetPath), 0755); err != nil {
-			s.mu.Unlock()
-			return "", fmt.Errorf("failed to create cache dir: %w", err)
-		}
-		if err := file.WriteDbnFileAsParquet(tmpPath, true, parquetPath); err != nil {
+		if err := s.writeCacheParquet(tmpPath, true, parquetPath); err != nil {
 			s.mu.Unlock()
 			return "", fmt.Errorf("failed to write parquet: %w", err)
 		}
@@ -227,7 +225,7 @@ func (s *Server) fetchRangeHandler(ctx context.Context, request mcp.CallToolRequ
 		}
 		recordCount := s.countParquetRecords(parquetPath)
 
-		if err := writeManifest(parquetPath, CacheManifest{
+		if err := s.writeCacheManifest(parquetPath, CacheManifest{
 			Symbols:     p.Symbols,
 			StypeIn:     p.StypeIn.String(),
 			StypeOut:    stypeOutStr,

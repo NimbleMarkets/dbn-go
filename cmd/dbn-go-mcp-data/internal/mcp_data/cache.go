@@ -11,12 +11,14 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/NimbleMarkets/dbn-go"
 	"github.com/NimbleMarkets/dbn-go/internal/file"
+	"github.com/NimbleMarkets/dbn-go/internal/mcp_meta"
 	"nimbleterminal.dev/ntduckbox"
 )
 
@@ -31,15 +33,51 @@ func isSafeName(name string) bool {
 	return name != "." && name != ".." && safeNameChars.MatchString(name)
 }
 
+// cacheRelSchemaDir returns dir relative to cacheDir if dir is {cacheDir}/{dataset}/{schema}.
+func cacheRelSchemaDir(dir string, cacheDir string) (string, bool) {
+	rel, err := filepath.Rel(cacheDir, dir)
+	if err != nil || !filepath.IsLocal(rel) {
+		return "", false
+	}
+	parts := strings.Split(rel, string(filepath.Separator))
+	if len(parts) != 2 || !isSafeName(parts[0]) || !isSafeName(parts[1]) {
+		return "", false
+	}
+	return rel, true
+}
+
+// cacheRelFilePath returns filePath relative to cacheDir if it is a file directly
+// inside {cacheDir}/{dataset}/{schema}.
+func cacheRelFilePath(filePath string, cacheDir string) (string, bool) {
+	rel, err := filepath.Rel(cacheDir, filePath)
+	if err != nil || !filepath.IsLocal(rel) {
+		return "", false
+	}
+	parts := strings.Split(rel, string(filepath.Separator))
+	if len(parts) != 3 || !isSafeName(parts[0]) || !isSafeName(parts[1]) || parts[2] == "" || parts[2] == "." || parts[2] == ".." {
+		return "", false
+	}
+	return rel, true
+}
+
 // isCacheSchemaDir reports whether dir is exactly {cacheDir}/{dataset}/{schema}.
 // Cache files are only ever removed from such directories.
 func isCacheSchemaDir(dir string, cacheDir string) bool {
-	rel, err := filepath.Rel(cacheDir, dir)
-	if err != nil || !filepath.IsLocal(rel) {
+	_, ok := cacheRelSchemaDir(dir, cacheDir)
+	return ok
+}
+
+// isRealSchemaDirInRoot reports whether relSchemaDir ({dataset}/{schema}) and its
+// parent {dataset} are real directories (not symlinks) within root.
+func isRealSchemaDirInRoot(root *os.Root, relSchemaDir string) bool {
+	datasetDir := filepath.Dir(relSchemaDir)
+	if info, err := root.Lstat(datasetDir); err != nil || !info.IsDir() {
 		return false
 	}
-	parts := strings.Split(rel, string(filepath.Separator))
-	return len(parts) == 2 && isSafeName(parts[0]) && isSafeName(parts[1])
+	if info, err := root.Lstat(relSchemaDir); err != nil || !info.IsDir() {
+		return false
+	}
+	return true
 }
 
 // sqlLiteral escapes a string for use as a SQL string literal,
@@ -135,6 +173,18 @@ func writeManifest(parquetPath string, m CacheManifest) error {
 	return os.WriteFile(manifestPath(parquetPath), data, 0644)
 }
 
+// writeManifestInRoot writes a sidecar JSON manifest rooted at root.
+func writeManifestInRoot(root *os.Root, relParquetPath string, m CacheManifest) error {
+	if m.FetchedAt == "" {
+		m.FetchedAt = time.Now().UTC().Format(time.RFC3339)
+	}
+	data, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return err
+	}
+	return root.WriteFile(manifestPath(relParquetPath), data, 0644)
+}
+
 // readManifest reads a sidecar JSON manifest for a parquet cache file.
 // Returns nil if the manifest does not exist or cannot be parsed.
 func readManifest(parquetPath string) *CacheManifest {
@@ -147,6 +197,179 @@ func readManifest(parquetPath string) *CacheManifest {
 		return nil
 	}
 	return &m
+}
+
+// readManifestInRoot reads a sidecar JSON manifest rooted at root.
+func readManifestInRoot(root *os.Root, relParquetPath string) *CacheManifest {
+	data, err := root.ReadFile(manifestPath(relParquetPath))
+	if err != nil {
+		return nil
+	}
+	var m CacheManifest
+	if err := json.Unmarshal(data, &m); err != nil {
+		return nil
+	}
+	return &m
+}
+
+// writeCacheParquet writes sourceFile as Parquet to parquetPath using filesystem
+// operations rooted at s.cacheDir, refusing to follow symlinks outside the cache.
+func (s *Server) writeCacheParquet(sourceFile string, forceZstdInput bool, parquetPath string) error {
+	relParquet, ok := cacheRelFilePath(parquetPath, s.cacheDir)
+	if !ok {
+		return fmt.Errorf("refusing to write cache file outside cache dir: %s", parquetPath)
+	}
+	if err := os.MkdirAll(s.cacheDir, 0755); err != nil {
+		return fmt.Errorf("failed to create cache dir: %w", err)
+	}
+	root, err := os.OpenRoot(s.cacheDir)
+	if err != nil {
+		return fmt.Errorf("failed to open cache root: %w", err)
+	}
+	defer root.Close()
+
+	relSchemaDir := filepath.Dir(relParquet)
+	if err := root.MkdirAll(relSchemaDir, 0755); err != nil {
+		return fmt.Errorf("failed to create schema cache dir: %w", err)
+	}
+	if !isRealSchemaDirInRoot(root, relSchemaDir) {
+		return fmt.Errorf("refusing to write through symlinked cache directory: %s", relSchemaDir)
+	}
+	if info, err := root.Lstat(relParquet); err == nil && !info.Mode().IsRegular() {
+		return fmt.Errorf("refusing to overwrite non-regular cache file: %s", relParquet)
+	}
+
+	outFile, err := root.Create(relParquet)
+	if err != nil {
+		return fmt.Errorf("failed to create parquet file: %w", err)
+	}
+	writeErr := file.WriteDbnFileToParquetWriter(sourceFile, forceZstdInput, outFile)
+	closeErr := outFile.Close()
+	if err := errors.Join(writeErr, closeErr); err != nil {
+		_ = root.Remove(relParquet)
+		return err
+	}
+	return nil
+}
+
+// writeCacheManifest writes a sidecar JSON manifest for parquetPath using
+// filesystem operations rooted at s.cacheDir.
+func (s *Server) writeCacheManifest(parquetPath string, m CacheManifest) error {
+	relParquet, ok := cacheRelFilePath(parquetPath, s.cacheDir)
+	if !ok {
+		return fmt.Errorf("refusing to write manifest outside cache dir: %s", parquetPath)
+	}
+	root, err := os.OpenRoot(s.cacheDir)
+	if err != nil {
+		return fmt.Errorf("failed to open cache root: %w", err)
+	}
+	defer root.Close()
+
+	relSchemaDir := filepath.Dir(relParquet)
+	if !isRealSchemaDirInRoot(root, relSchemaDir) {
+		return fmt.Errorf("refusing to write manifest through symlinked cache directory: %s", relSchemaDir)
+	}
+	relManifest := manifestPath(relParquet)
+	if info, err := root.Lstat(relManifest); err == nil && !info.Mode().IsRegular() {
+		return fmt.Errorf("refusing to overwrite non-regular manifest file: %s", relManifest)
+	}
+	return writeManifestInRoot(root, relParquet, m)
+}
+
+// manifestParquetPath computes the current encoded parquet path for a manifest.
+func (s *Server) manifestParquetPath(dataset, schema string, m *CacheManifest) (string, bool) {
+	if m == nil || len(m.Symbols) == 0 || m.StypeIn == "" || m.Start == "" || m.End == "" {
+		return "", false
+	}
+	syms := slices.Clone(m.Symbols)
+	sort.Strings(syms)
+	stypeOut := m.StypeOut
+	if stypeOut == "" {
+		stypeOut = dbn.SType_InstrumentId.String()
+	}
+	return s.cacheParquetPath(dataset, schema, strings.Join(syms, ","), m.StypeIn, stypeOut, m.Start, m.End), true
+}
+
+// migrateLegacyCacheEntry migrates any legacy cached parquet file and sidecar
+// manifest in {cacheDir}/{dataset}/{schema} whose manifest matches the request
+// for targetParquetPath. This prevents upgrading an existing v0.11.0 cache (where
+// symbols containing characters like ':' were not percent-encoded) from fetching
+// a duplicate file and double-counting records in the schema's *.parquet view.
+func (s *Server) migrateLegacyCacheEntry(parquetPath string, p *mcp_meta.CommonParams) {
+	if p == nil {
+		return
+	}
+	relTarget, ok := cacheRelFilePath(parquetPath, s.cacheDir)
+	if !ok {
+		return
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	root, err := os.OpenRoot(s.cacheDir)
+	if err != nil {
+		return
+	}
+	defer root.Close()
+
+	relSchemaDir := filepath.Dir(relTarget)
+	if !isRealSchemaDirInRoot(root, relSchemaDir) {
+		return
+	}
+	dirFile, err := root.Open(relSchemaDir)
+	if err != nil {
+		return
+	}
+	entries, err := dirFile.ReadDir(-1)
+	dirFile.Close()
+	if err != nil {
+		return
+	}
+
+	wantSymbols := slices.Clone(p.Symbols)
+	sort.Strings(wantSymbols)
+	targetBase := filepath.Base(relTarget)
+	migrated := false
+
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".parquet") || entry.Name() == targetBase {
+			continue
+		}
+		relCandidate := filepath.Join(relSchemaDir, entry.Name())
+		m := readManifestInRoot(root, relCandidate)
+		if m == nil {
+			continue
+		}
+		if m.Start != p.StartStr || m.End != p.EndStr || m.StypeIn != p.StypeIn.String() {
+			continue
+		}
+		gotSymbols := slices.Clone(m.Symbols)
+		sort.Strings(gotSymbols)
+		if !slices.Equal(gotSymbols, wantSymbols) {
+			continue
+		}
+		if wantPath, ok := s.manifestParquetPath(p.Dataset, p.SchemaStr, m); !ok || wantPath != parquetPath {
+			continue
+		}
+
+		if _, statErr := root.Lstat(relTarget); errors.Is(statErr, os.ErrNotExist) {
+			if err := root.Rename(relCandidate, relTarget); err == nil {
+				_ = root.Rename(manifestPath(relCandidate), manifestPath(relTarget))
+				migrated = true
+			}
+		} else if statErr == nil {
+			// Target already exists; remove the duplicate legacy entry so *.parquet does not double-count.
+			if err := root.Remove(relCandidate); err == nil {
+				_ = root.Remove(manifestPath(relCandidate))
+				migrated = true
+			}
+		}
+	}
+
+	if migrated {
+		s.refreshViewForSchema(p.Dataset, p.SchemaStr)
+	}
 }
 
 const (
@@ -432,43 +655,59 @@ func (s *Server) listCacheEntries() []CacheEntry {
 	return entries
 }
 
+// readDirInRoot reads the directory entries of relDir within root.
+func readDirInRoot(root *os.Root, relDir string) ([]os.DirEntry, error) {
+	f, err := root.Open(relDir)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return f.ReadDir(-1)
+}
+
 // clearCache removes cached parquet files matching the optional dataset and schema filters.
 // Caller must hold s.mu.
 func (s *Server) clearCache(dataset, schema string) int {
 	if (dataset != "" && !isSafeName(dataset)) || (schema != "" && !isSafeName(schema)) {
 		return 0
 	}
+	root, err := os.OpenRoot(s.cacheDir)
+	if err != nil {
+		return 0
+	}
+	defer root.Close()
+
 	removed := 0
 
 	if dataset != "" && schema != "" {
-		dir := filepath.Join(s.cacheDir, dataset, schema)
-		removed += removeCacheFiles(dir, s.cacheDir)
+		removed += removeCacheFilesInRoot(root, filepath.Join(dataset, schema))
 	} else if dataset != "" {
-		schemas, _ := os.ReadDir(filepath.Join(s.cacheDir, dataset))
-		for _, sc := range schemas {
-			if sc.IsDir() {
-				removed += removeCacheFiles(filepath.Join(s.cacheDir, dataset, sc.Name()), s.cacheDir)
+		if info, err := root.Lstat(dataset); err == nil && info.IsDir() {
+			schemas, _ := readDirInRoot(root, dataset)
+			for _, sc := range schemas {
+				if sc.IsDir() && isSafeName(sc.Name()) {
+					removed += removeCacheFilesInRoot(root, filepath.Join(dataset, sc.Name()))
+				}
 			}
 		}
 	} else if schema != "" {
-		datasets, _ := os.ReadDir(s.cacheDir)
+		datasets, _ := readDirInRoot(root, ".")
 		for _, ds := range datasets {
-			if !ds.IsDir() {
+			if !ds.IsDir() || !isSafeName(ds.Name()) {
 				continue
 			}
-			dir := filepath.Join(s.cacheDir, ds.Name(), schema)
-			removed += removeCacheFiles(dir, s.cacheDir)
+			removed += removeCacheFilesInRoot(root, filepath.Join(ds.Name(), schema))
 		}
 	} else {
-		datasets, _ := os.ReadDir(s.cacheDir)
+		datasets, _ := readDirInRoot(root, ".")
 		for _, ds := range datasets {
-			if !ds.IsDir() {
+			if !ds.IsDir() || !isSafeName(ds.Name()) {
 				continue
 			}
-			schemas, _ := os.ReadDir(filepath.Join(s.cacheDir, ds.Name()))
+			schemas, _ := readDirInRoot(root, ds.Name())
 			for _, sc := range schemas {
-				if sc.IsDir() {
-					removed += removeCacheFiles(filepath.Join(s.cacheDir, ds.Name(), sc.Name()), s.cacheDir)
+				if sc.IsDir() && isSafeName(sc.Name()) {
+					removed += removeCacheFilesInRoot(root, filepath.Join(ds.Name(), sc.Name()))
 				}
 			}
 		}
@@ -482,27 +721,57 @@ func (s *Server) clearCache(dataset, schema string) int {
 // and cleans up empty parent directories, stopping at (and never removing) boundDir.
 // It does nothing unless dir is a {dataset}/{schema} directory directly under boundDir.
 func removeCacheFiles(dir string, boundDir string) int {
-	if !isCacheSchemaDir(dir, boundDir) {
+	relDir, ok := cacheRelSchemaDir(dir, boundDir)
+	if !ok {
 		return 0
 	}
-	matches, _ := filepath.Glob(filepath.Join(dir, "*.parquet"))
-	for _, m := range matches {
-		os.Remove(m)
-		os.Remove(manifestPath(m)) // remove sidecar .json if it exists
+	root, err := os.OpenRoot(boundDir)
+	if err != nil {
+		return 0
 	}
-	// Also remove any orphaned .json files
-	jsonMatches, _ := filepath.Glob(filepath.Join(dir, "*.json"))
-	for _, m := range jsonMatches {
-		os.Remove(m)
+	defer root.Close()
+	return removeCacheFilesInRoot(root, relDir)
+}
+
+func removeCacheFilesInRoot(root *os.Root, relDir string) int {
+	parts := strings.Split(relDir, string(filepath.Separator))
+	if len(parts) != 2 || !isSafeName(parts[0]) || !isSafeName(parts[1]) {
+		return 0
 	}
-	// Remove empty directories walking up, but never past boundDir
-	cleanBound := filepath.Clean(boundDir)
-	for d := filepath.Clean(dir); d != cleanBound && strings.HasPrefix(d, cleanBound+string(filepath.Separator)); d = filepath.Dir(d) {
-		entries, err := os.ReadDir(d)
-		if err != nil || len(entries) > 0 {
+	if !isRealSchemaDirInRoot(root, relDir) {
+		return 0
+	}
+	entries, err := readDirInRoot(root, relDir)
+	if err != nil {
+		return 0
+	}
+
+	removed := 0
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if strings.HasSuffix(name, ".parquet") {
+			relFile := filepath.Join(relDir, name)
+			if err := root.Remove(relFile); err == nil {
+				removed++
+			}
+			_ = root.Remove(manifestPath(relFile))
+		} else if strings.HasSuffix(name, ".json") {
+			_ = root.Remove(filepath.Join(relDir, name))
+		}
+	}
+
+	// Remove empty {dataset}/{schema} and {dataset} directories within root.
+	for _, d := range []string{relDir, filepath.Dir(relDir)} {
+		rem, err := readDirInRoot(root, d)
+		if err != nil || len(rem) > 0 {
 			break
 		}
-		os.Remove(d)
+		if err := root.Remove(d); err != nil {
+			break
+		}
 	}
-	return len(matches)
+	return removed
 }
