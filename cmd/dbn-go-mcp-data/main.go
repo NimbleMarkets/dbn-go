@@ -104,6 +104,10 @@ func main() {
 	pflag.BoolVarP(&config.Verbose, "verbose", "v", false, "Verbose logging")
 	pflag.BoolVarP(&showHelp, "help", "h", false, "Show help")
 	pflag.BoolVar(&showVersion, "version", false, "Show version")
+	// --cache-db was documented through v0.11.0 but never used. It is still
+	// accepted so that existing launch configurations keep working.
+	pflag.String("cache-db", "", "Ignored; the cache has no database file")
+	_ = pflag.CommandLine.MarkDeprecated("cache-db", "it is ignored; the cache has no database file")
 	pflag.Parse()
 
 	if showVersion {
