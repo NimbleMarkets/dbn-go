@@ -446,7 +446,7 @@ func (c *LiveClient) Start() error {
 		c.dbnScanner = dbn.NewDbnScanner(c.bufReader)
 		metadata, err := c.dbnScanner.Metadata()
 		if err != nil {
-			return fmt.Errorf("failed to get metadata: %v", err)
+			return fmt.Errorf("failed to get metadata: %w", err)
 		}
 		if c.config.Verbose {
 			c.logger.Info("[LiveClient.Start] read metadata successfully",

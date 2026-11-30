@@ -331,6 +331,18 @@ func TestPartialStartWriteInvalidatesConnection(t *testing.T) {
 	}
 }
 
+// Start wraps the error from reading the gateway's metadata, so a caller can
+// tell why it failed.
+func TestStartWrapsMetadataError(t *testing.T) {
+	// A DBN prelude that declares more metadata than MaxMetadataLength allows.
+	prelude := []byte{'D', 'B', 'N', 3, 0xff, 0xff, 0xff, 0xff}
+	c := unsubscribeClient(&scriptedConn{reads: [][]byte{prelude}})
+
+	if err := c.Start(); !errors.Is(err, dbn.ErrMetadataTooLarge) {
+		t.Fatalf("Start: %v; want an error that wraps ErrMetadataTooLarge", err)
+	}
+}
+
 func TestIncompleteControlWriteInvalidatesConnection(t *testing.T) {
 	for _, tc := range []struct {
 		name                 string
