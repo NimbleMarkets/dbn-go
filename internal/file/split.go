@@ -40,8 +40,10 @@ func SplitFile(sourceFilename string, destDir string, forceZstdInput bool, verbo
 		return fmt.Errorf("failed to build symbol map for '%s': %w", sourceFilename, err)
 	}
 
+	// Records are copied byte for byte, so each output keeps the source's DBN
+	// version: the layout of several record types differs between versions.
 	singleMetadata := dbn.Metadata{
-		VersionNum:       dbn.HeaderVersion2,
+		VersionNum:       sourceMetadata.VersionNum,
 		Schema:           sourceMetadata.Schema,
 		Start:            sourceMetadata.Start,
 		End:              sourceMetadata.End,
