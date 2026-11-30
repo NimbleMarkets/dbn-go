@@ -5,6 +5,8 @@ on:
     tags:
       - "v[0-9]+.[0-9]+.[0-9]+"
       - "v[0-9]+.[0-9]+.[0-9]+-*"
+  # Allows the site to be rebuilt without pushing a tag.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -30,7 +32,11 @@ jobs:
       - name: Setup Hugo
         uses: peaceiris/actions-hugo@v3
         with:
-          hugo-version: "latest"
+          # Pinned: the build takes whatever "latest" is on the day of a release.
+          # v0.170.1 has no built-in Sass, and the theme's stylesheet then fails
+          # with "no Dart Sass binary found". Moving past 0.169.0 needs Dart
+          # Sass installed in this job.
+          hugo-version: "0.169.0"
           extended: true
 
       - name: Build CLIs
