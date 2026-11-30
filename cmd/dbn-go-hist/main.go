@@ -556,18 +556,25 @@ var listJobsCmd = &cobra.Command{
 	Run: func(cmd *cobra.Command, args []string) {
 		apiKey := requireDatabentoApiKey()
 
-		jobs, err := dbn_hist.ListJobs(apiKey, stateFilter, requireDateRange().Start)
-		requireNoError(err)
+		// batch.list_jobs returns only each job's ID, state, and received time,
+		// so the full descriptions are fetched one job at a time. A job whose
+		// details could not be fetched is printed in its short form, and the
+		// command then fails with the reason.
+		jobs, detailsErr := dbn_hist.ListJobsWithDetails(apiKey, stateFilter, requireDateRange().Start)
+		if len(jobs) == 0 {
+			requireNoError(detailsErr)
+		}
 
 		if emitJSON {
 			printJSON(jobs)
-			return
+		} else {
+			for _, job := range jobs {
+				jstr, err := json.Marshal(job)
+				requireNoError(err)
+				fmt.Fprintf(os.Stdout, "%s\n", jstr)
+			}
 		}
-		for _, job := range jobs {
-			jstr, err := json.Marshal(job)
-			requireNoError(err)
-			fmt.Fprintf(os.Stdout, "%s\n", jstr)
-		}
+		requireNoError(detailsErr)
 	},
 }
 

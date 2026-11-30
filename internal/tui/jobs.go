@@ -269,6 +269,17 @@ func (m JobsPageModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.jobsTable.SetRows(rows)
 		m.jobsTable.SetCursor(0)
+		m.statusLine = ""
+		if msg.Error != nil && len(m.jobs) > 0 {
+			// Some jobs came back without their details. Keep the table.
+			missing := 0
+			for _, job := range m.jobs {
+				if job.Dataset == "" {
+					missing++
+				}
+			}
+			m.statusLine = fmt.Sprintf("No details for %d job(s)", missing)
+		}
 		cmd := m.onJobSelection()
 		return m, cmd
 
@@ -296,7 +307,7 @@ func (m JobsPageModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m JobsPageModel) View() tea.View {
 	var jobsPane, filesPane, detailPane string
 
-	if m.lastJobsError == nil {
+	if m.lastJobsError == nil || len(m.jobs) > 0 {
 		jobsPane = m.jobsTable.View()
 	} else {
 		jobsPane = lipgloss.NewStyle().Width(m.jobsTable.Width()).Render(
@@ -515,7 +526,9 @@ func getJobs(databentoApiKey string, showExpired bool) tea.Cmd {
 			stateFilter += ",expired"
 		}
 		since := time.Now().Add(time.Hour * 24 * 365 * -2)
-		jobs, err := dbn_hist.ListJobs(databentoApiKey, stateFilter, since)
+		// batch.list_jobs returns only each job's ID, state, and received time,
+		// so fetch the details that the table and detail pane show.
+		jobs, err := dbn_hist.ListJobsWithDetails(databentoApiKey, stateFilter, since)
 		return JobsMsg{Jobs: jobs, Error: err}
 	}
 }
