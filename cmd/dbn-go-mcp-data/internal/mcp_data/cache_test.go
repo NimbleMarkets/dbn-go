@@ -516,7 +516,7 @@ func TestClearCache_All(t *testing.T) {
 	}
 }
 
-func TestFetchRangeOnce_DeduplicatesConcurrentCalls(t *testing.T) {
+func TestSharedFetch_DeduplicatesConcurrentCalls(t *testing.T) {
 	s := testServer(t)
 
 	start := make(chan struct{})
@@ -533,7 +533,8 @@ func TestFetchRangeOnce_DeduplicatesConcurrentCalls(t *testing.T) {
 		go func(idx int) {
 			defer wg.Done()
 			<-start
-			results[idx], errs[idx] = s.fetchRangeOnce("same-cache-key", func() (string, error) {
+			miss := func() (string, bool, error) { return "", false, nil }
+			results[idx], errs[idx] = s.sharedFetch("same-cache-key", false, miss, func() (string, error) {
 				if calls.Add(1) == 1 {
 					entered <- struct{}{}
 				}
@@ -550,7 +551,7 @@ func TestFetchRangeOnce_DeduplicatesConcurrentCalls(t *testing.T) {
 	wg.Wait()
 
 	if got := calls.Load(); got != 1 {
-		t.Fatalf("fetchRangeOnce invoked callback %d times, want 1", got)
+		t.Fatalf("sharedFetch invoked the fetch %d times, want 1", got)
 	}
 	for i := range results {
 		if errs[i] != nil {

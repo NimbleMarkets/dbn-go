@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/NimbleMarkets/dbn-go"
 	dbn_hist "github.com/NimbleMarkets/dbn-go/hist"
@@ -40,19 +42,48 @@ type fetchRangeResult struct {
 	Query       fetchRangeQuery `json:"query"`
 }
 
-func (s *Server) fetchRangeOnce(cacheKey string, fn func() (string, error)) (string, error) {
-	result, err, _ := s.fetches.Do(cacheKey, func() (any, error) {
-		return fn()
-	})
-	if err != nil {
-		return "", err
-	}
+// fetchOutcome is the result of one fetch_range call that requests may share.
+type fetchOutcome struct {
+	text    string
+	err     error
+	fetched bool // the call got past the cache lookup and fetched the data
+}
 
-	text, ok := result.(string)
-	if !ok {
-		return "", fmt.Errorf("internal error: unexpected fetch result type %T", result)
+// fetchKey identifies a fetch_range query for sharing in-flight work: the
+// cache file it fills and the query that the file's manifest records.
+// Start and end are compared as instants, as CacheManifest.sameQuery does.
+func fetchKey(parquetPath string, want CacheManifest, start, end time.Time) string {
+	return fmt.Sprintf("%q", []string{parquetPath, strings.Join(want.Symbols, ","), want.StypeIn, want.StypeOut,
+		strconv.FormatInt(start.UnixNano(), 10), strconv.FormatInt(end.UnixNano(), 10)})
+}
+
+// sharedFetch answers one fetch_range request for the query named by key.
+// lookup checks the cache for this request and reports a hit; fetch downloads
+// the data, which is billed, and publishes it.
+//
+// Requests for the same query that arrive while one is in flight wait for it
+// and take its result, whether or not they are forced, so the same data is
+// not billed twice. The exception is a forced request that joined a call
+// which never fetched (a cache hit or a failed lookup): it must fetch, so it
+// runs again.
+func (s *Server) sharedFetch(key string, force bool, lookup func() (string, bool, error), fetch func() (string, error)) (string, error) {
+	for {
+		ran := false // this request's own lookup and fetch were the ones used
+		v, _, _ := s.fetches.Do(key, func() (any, error) {
+			ran = true
+			text, hit, err := lookup()
+			if err != nil || hit {
+				return fetchOutcome{text: text, err: err}, nil
+			}
+			text, err = fetch()
+			return fetchOutcome{text: text, err: err, fetched: true}, nil
+		})
+		outcome := v.(fetchOutcome)
+		if force && !ran && !outcome.fetched {
+			continue
+		}
+		return outcome.text, outcome.err
 	}
-	return text, nil
 }
 
 func (s *Server) countParquetRecords(parquetPath string) int64 {
@@ -156,14 +187,13 @@ func (s *Server) fetchRangeHandler(ctx context.Context, request mcp.CallToolRequ
 
 	force := request.GetBool("force", false)
 	want := CacheManifest{Symbols: p.Symbols, StypeIn: p.StypeIn.String(), StypeOut: stypeOutStr, Start: p.StartStr, End: p.EndStr}
-	// Coalesce identical requests only, including when distinct request
-	// identities happen to map to the same cache filename.
-	key := fmt.Sprintf("%t:%q", force, []string{p.Dataset, p.SchemaStr, symbolsStr, want.StypeIn, want.StypeOut, want.Start, want.End})
-	resultText, err := s.fetchRangeOnce(key, func() (string, error) {
-		if text, hit, err := s.cachedFetchRangeResult(parquetPath, viewName, p, symbolsStr, want, force); err != nil || hit {
-			return text, err
-		}
-
+	// Requests for the same query share one cache lookup and one download.
+	// Distinct queries that map to the same cache file name are kept apart.
+	key := fetchKey(parquetPath, want, p.StartTime, p.EndTime)
+	lookup := func() (string, bool, error) {
+		return s.cachedFetchRangeResult(parquetPath, viewName, p, symbolsStr, want, force)
+	}
+	resultText, err := s.sharedFetch(key, force, lookup, func() (string, error) {
 		metaParams := p.MetadataQueryParams()
 		cost, err := dbn_hist.GetCost(s.GetApiKey(), metaParams)
 		if err != nil {
