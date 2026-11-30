@@ -61,13 +61,6 @@ func cacheRelFilePath(filePath string, cacheDir string) (string, bool) {
 	return rel, true
 }
 
-// isCacheSchemaDir reports whether dir is exactly {cacheDir}/{dataset}/{schema}.
-// Cache files are only ever removed from such directories.
-func isCacheSchemaDir(dir string, cacheDir string) bool {
-	_, ok := cacheRelSchemaDir(dir, cacheDir)
-	return ok
-}
-
 // isRealSchemaDirInRoot reports whether relSchemaDir ({dataset}/{schema}) and its
 // parent {dataset} are real directories (not symlinks) within root.
 func isRealSchemaDirInRoot(root *os.Root, relSchemaDir string) bool {

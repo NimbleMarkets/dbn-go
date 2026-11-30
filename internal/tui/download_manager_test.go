@@ -568,8 +568,11 @@ func TestConcurrentDownloads_SeparateJobDirsAndUniqueTempFiles(t *testing.T) {
 	if !dm.QueueDownload("JOB-1", file1) || !dm.QueueDownload("JOB-2", file2) {
 		t.Fatal("failed to queue concurrent metadata.json downloads")
 	}
-	if !dm.checkQueue() || !dm.checkQueue() {
-		t.Fatal("failed to start both downloads concurrently")
+	// Each call starts one queued download.
+	for range 2 {
+		if !dm.checkQueue() {
+			t.Fatal("failed to start both downloads concurrently")
+		}
 	}
 
 	completed := 0
