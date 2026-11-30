@@ -29,8 +29,8 @@ These tools are available as:
    * `brew install --cask NimbleMarkets/homebrew-tap/dbn-go-mcp-data`
 
  * Docker multi-architecture images on [GitHub's Container Registry](https://github.com/NimbleMarkets/dbn-go/pkgs/container/dbn-go) at `ghcr.io/nimblemarkets/dbn-go`: 
-   * Hist query: `docker run -e DATABENTO_API_KEY --rm ghcr.io/nimblemarkets/dbn-go:0.11.0 /usr/local/bin/dbn-go-hist datasets` 
-   * Simple Live feed handler: `docker run -e DATABENTO_API_KEY -v $(pwd):/dbn --rm ghcr.io/nimblemarkets/dbn-go:0.11.0 /usr/local/bin/dbn-go-live -d EQUS.MINI -s ohlcv-1h -o /dbn/foo.dbn -v QQQ SPY`
+   * Hist query: `docker run -e DATABENTO_API_KEY --rm ghcr.io/nimblemarkets/dbn-go:0.12.0 /usr/local/bin/dbn-go-hist datasets` 
+   * Simple Live feed handler: `docker run -e DATABENTO_API_KEY -v $(pwd):/dbn --rm ghcr.io/nimblemarkets/dbn-go:0.12.0 /usr/local/bin/dbn-go-live -d EQUS.MINI -s ohlcv-1h -o /dbn/foo.dbn -v QQQ SPY`
 
  * Built-from-source to the `./bin` folder with the command `task go-build` (install [Taskfile](https://taskfile.dev)).  
 
@@ -226,7 +226,7 @@ Simple Docker invocation:
 $ docker run -it --rm \
     -e DATABENTO_API_KEY \
     -v $(pwd):/dbn \
-    ghcr.io/nimblemarkets/dbn-go:0.11.0 \
+    ghcr.io/nimblemarkets/dbn-go:0.12.0 \
     /usr/local/bin/dbn-go-live -d EQUS.MINI -s ohlcv-1h -o /dbn/foo.dbn -v QQQ SPY
 ```
 

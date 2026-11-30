@@ -1,35 +1,124 @@
 # CHANGELOG
 
-## Unreleased
+## v0.12.0 (2026-11-30)
 
-**Compatibility notes:** `dbn-go-mcp-data` now stops `fetch_range` after $10 of estimated spend per server run (`--max-session-cost`) and refuses a single query over 1 GiB billable size (`--max-query-bytes`); set either to `0` to disable it. With `--sse`, both MCP servers refuse requests from web pages unless the origin is listed with `--sse-allow-origin`. `ReadMetadata` rejects metadata longer than `MaxMetadataLength` (1 GiB by default). `dbn-go-tui` refuses a batch download whose listing has no `sha256:` hash. The live "failed to authenticate" error now quotes the gateway's error text. Cached `fetch_range` files and `split` output paths are renamed for symbols or datasets containing `/ \ % : * ? " < > |`, control characters, or a trailing dot or space; such cache entries are fetched again on next use.
+This release makes dbn-go safer to point at files and services you don't control, and makes the MCP data cache dependable across upgrades. Thanks to external contributors Ilya Lavrenov (@ilyalavrenov) and Marcus Felker (@mfelker), it also adds mid-session unsubscribe for live feeds, a batch job downloader, download cancellation in the TUI, and build details in `--version`.
 
- * mcp-data: `fetch_range` now keeps the downloaded DBN beside each cached Parquet file (`.dbn.zst`) and records the Parquet writer version and the DBN's SHA-256 in the manifest. When the Parquet writer changes, entries are rebuilt from the retained DBN at startup instead of being fetched and billed again. `list_cache` reports `dbn_size_bytes` and `parquet_writer_version`, `total_size_bytes` includes the DBN, and `clear_cache` removes it. Add `file.ParquetWriterVersion`.
- * mcp-data: Keep caches from v0.11.0 usable. `imbalance` files that store `auction_time` as an unsigned integer are converted to timestamps in the views, so they can be queried alone or beside newly fetched files. A cached file with a missing or incomplete manifest can be replaced with `fetch_range` `force=true`; previously it blocked that query until `clear_cache`.
- * mcp-data: A `{dataset}/{schema}` directory that DuckDB cannot read no longer removes every view or stops the server from starting. Its views are skipped and the reason is reported in `list_cache` (`view_error`) and `describe_cache` (`error`).
- * All CLIs now report VCS revision (with `-dirty` when modified), commit time, Go version, and `GOOS/GOARCH` in `--version` (`-version` on `dbn-go-slurp-docs`), and `dbn-go-file` and `dbn-go-hist` add a `version` subcommand with `--json` / `-j` (#16, #32, thanks @mfelker).
- * hist: Add `DownloadJob` and `DownloadJobFile` to download and verify batch job files (checking size and SHA-256 hash, skipping already-verified files, and retrying transient errors), and add `dbn-go-hist download-job` (`download`, `dl`) (#9, #34, thanks @mfelker).
- * tui: Pressing `x` on the Downloads page cancels the selected queued or active download, marking it `cancelled`, removing any partial `.tmp` file, and allowing cancelled or failed downloads to be queued again (#5, #33, thanks @mfelker).
- * live: Add `LiveClient.Unsubscribe` and `UnsubscriptionRequestMsg` to remove symbols from a session's subscriptions for a schema, before or after `Start`, following Databento's [mid-session unsubscribe](https://databento.com/docs/api-live/client/unsubscribe). Lists longer than `MaxSymbolsPerControlMessage` (500) are split across messages with `is_last=0`, as in the Rust and C++ clients. The gateway acknowledges with a `SystemMsg` with `SystemCode_UnsubscribeAck` (#31, thanks @ilyalavrenov).
- * live: `LiveClient.Subscribe` now sends more than `MaxSymbolsPerControlMessage` (500) symbols as several messages with `is_last=0` on all but the last, as the Rust and C++ clients do, instead of one unbounded line. Add `SubscriptionRequestMsg.Partial`. Write errors from `Subscribe` are now wrapped.
- * live: Serialize `Subscribe`, `Unsubscribe`, and the `start_session` write so the messages of a split request cannot be interleaved by another goroutine, and finish short writes instead of failing. A split request that fails after some messages were sent returns a `PartialSendError` saying how many symbols the gateway already holds.
- * Security: mcp-data: `clear_cache` accepted `.` and `..` as dataset or schema names and could delete every `*.json` and `*.parquet` file outside the cache directory, up to the top of `$HOME` with the default cache location. Both names are now rejected and files are only removed from `{cache}/{dataset}/{schema}` directories.
- * Security: mcp-data: `fetch_range` put the caller's `symbols` into the cache file name unchanged, so `../` in a symbol wrote the Parquet file and manifest outside the cache. Symbols and dates are now percent-encoded in the file name. This also fixes symbols containing `/` being cached in a subdirectory that `query_cache` never read.
- * Security: `dbn-go-file split` joined the source file's dataset and symbols into output paths unchanged, so a crafted DBN file could write outside the destination directory. Both are now percent-encoded, including trailing dots and spaces that Windows would drop, and the final path is checked to be inside the destination.
- * `dbn-go-file split` keeps at most 256 output files open, reopening in append mode as needed, instead of one per instrument and day until the end. Splitting files with more instruments than the open-file limit now works, and errors closing output files are reported.
- * Security: mcp-meta, mcp-data: the SSE transport accepted requests from any web page the user visited, which could call tools including `fetch_range` and `clear_cache`. Requests carrying an `Origin` header, or marked cross-site by `Sec-Fetch-Site`, are now refused unless allowed with the new `--sse-allow-origin` flag, and the wildcard `Access-Control-Allow-Origin` header is no longer sent. Add an optional bearer token with `--sse-token-file` or `DBN_GO_MCP_SSE_TOKEN`; listening beyond localhost without one logs a warning.
- * mcp-data: Add `--max-session-cost` (default $10), the total estimated cost of all `fetch_range` queries while the server runs, and `--max-query-bytes` (default 1 GiB), the billable size of one query. Previously only the per-query `--max-cost` applied, so repeated or `force=true` queries were unbounded, as were zero-cost queries on flat-rate plans.
- * Security: `ReadMetadata` buffered whatever metadata length the 8-byte DBN prelude declared, so a few kilobytes of zstd input or a hostile live gateway could force gigabytes of allocation. Add `MaxMetadataLength` (default `DefaultMaxMetadataLength`, 1 GiB; `0` disables) and `ErrMetadataTooLarge`.
- * Security: live: `Authenticate` read gateway control lines without a size limit and without a deadline. Lines longer than `MAX_STR_LENGTH` now return `ErrControlMessageTooLong`, and the handshake is bounded by `LiveConfig.AuthTimeout` (default `AUTH_TIMEOUT`, 30s).
- * Security: tui: batch downloads used the URL, file name, size, and hash from the file listing as given. The API key is now only sent over HTTPS to `databento.com` hosts and is dropped on redirects elsewhere, file names must be plain names in the download directory, and a file is kept only if its size and SHA-256 hash match the listing. Failed downloads no longer leave `.tmp` files behind.
- * mcp-data: Add a `describe_cache` tool that returns each cached view's raw name, alias, and exact column names and DuckDB types (optionally for one view), and expand the `query_cache` description with the view kinds, the `TIMESTAMPTZ_NS` cast gotcha, NULL sentinels, and the accepted statement forms.
- * mcp-data: Expose each cached `{dataset}/{schema}` as both the raw Parquet view (`"XNAS.ITCH/trades"`, nanosecond timestamps) and a plain-identifier alias view (`xnas_itch_trades`) with timestamp columns cast to `TIMESTAMPTZ`, so `date_trunc`/`extract`/`time_bucket` work without a cast and no quoting is needed. Both are replaced atomically via `ntduckbox.SetAllViews`; `list_cache` reports the alias in `alias_view`.
- * mcp-data: Remove the host-side SQL regex allowlist from `query_cache` in favor of ntduckbox's engine-level statement check and locked configuration. `DESCRIBE`, `SUMMARIZE`, `SHOW TABLES`, FROM-first `SELECT`, and `VALUES` are now accepted; rejections are classified as forbidden statement, blocked file access, or binding error with a pointer to `describe_cache`.
- * mcp-data: Say which limit applied when a `query_cache` result is truncated (row cap vs. 10 MB size cap) instead of always suggesting a larger `max_rows`; log result bytes and elapsed time per query.
- * mcp-data: Admit one `query_cache` call at a time. A call that waits more than 5 seconds for an in-flight query returns a "still running, retry shortly" error instead of queueing until the 30-second query timeout expires.
- * mcp-data: Require ntduckbox with `SetAllViews`, `Columns`, `Validate`, and the `ErrNotSelect`/`ErrPermission`/`ErrBinder` sentinels (newer than v0.2.2).
- * Fix Parquet output of Databento's `UNDEF_PRICE` and `UNDEF_TIMESTAMP` sentinels. Prices (`price`, `open`/`high`/`low`/`close`, `bid_px_NN`/`ask_px_NN`, imbalance prices, statistics `price`) are now written as NULL instead of `9223372036.854776`, and timestamps (`ts_event`, `ts_recv`, `ts_ref`, imbalance `auction_time`) as NULL instead of `-1ns` (`1969-12-31`). Imbalance `auction_time` is now a nanosecond timestamp column like the other `ts_*` fields rather than a bare unsigned integer. This matches Databento's Python `to_parquet` (NaN/NaT) and stops sentinels from poisoning SQL aggregates such as average spreads.
- * Fix Parquet `symbol` resolution for records that carry `ts_recv` (`trades`, `mbp-*`, `cmbp-1`, `bbo-*`, `imbalance`, `statistics`, `status`) to look up the symbol by `ts_recv` rather than `ts_event`, matching upstream's index timestamp. Previously `bbo-1s`/`bbo-1m` intervals with no trade (undefined `ts_event`) were written with an empty `symbol`. OHLCV records continue to use `ts_event`.
+Much of the work came out of a security and correctness review of the file, download, live, and MCP code. If you run `dbn-go-mcp-data`, please read the upgrade notes: there are new spending limits, and the cache behaves differently in a few places.
+
+### What's new
+
+ * **Unsubscribe from live symbols.** `LiveClient.Unsubscribe` removes symbols mid-session, and long symbol lists are now sent in chunks, the way Databento's own clients send them (#31, thanks @ilyalavrenov).
+ * **Download batch jobs.** `dbn-go-hist download-job` and `hist.DownloadJob` fetch a job's files and check each one against its listed size and hash (#9, #34, thanks @mfelker).
+ * **Cancel downloads in the TUI.** Press `x` on the Downloads page (#5, #33, thanks @mfelker).
+ * **Know what you're running.** `--version` on every CLI now reports the revision, commit time, and Go version (#16, #32, thanks @mfelker).
+ * **A sturdier MCP cache.** `dbn-go-mcp-data` keeps the DBN it downloaded, so a future change to the Parquet format rebuilds your cache locally instead of billing you again. Views get plain names such as `xnas_itch_trades` with ordinary timestamps, and a new `describe_cache` tool lists their columns.
+ * **Spending limits for the MCP server.** A budget for the whole session and a size cap per query join the existing per-query cost limit.
+ * **HKEX** venues, datasets, and publishers, synced with DBN 0.75.
+
+### What's fixed
+
+ * Parquet files no longer store undefined prices and timestamps as huge numbers or 1969 dates. They are NULL, as in Databento's Python client, so they stop skewing averages.
+ * Several ways a write could land outside the directory you chose are closed, in `dbn-go-file split`, batch downloads, and the MCP cache.
+ * The MCP servers' SSE transport no longer accepts requests from any web page you happen to visit.
+ * The live client copes with failed or partial writes, and with `Stop` called from another goroutine, without corrupting the session.
+ * Caches written by v0.11.0 keep working after the upgrade.
+
+### Upgrade notes
+
+ * **MCP spending limits.** `dbn-go-mcp-data` stops `fetch_range` after $10 of estimated spend per server run and refuses a single query over 1 GiB of billable size. Change these with `--max-session-cost` and `--max-query-bytes`; `0` turns either off.
+ * **MCP over SSE.** With `--sse`, both MCP servers refuse requests from web pages unless the origin is listed with `--sse-allow-origin`.
+ * **Parquet columns.** Undefined prices and timestamps are NULL, imbalance `auction_time` is a timestamp column instead of an unsigned integer, and statistics `sequence` is a 32-bit column instead of a 16-bit one. The MCP cache still reads files from v0.11.0.
+ * **Split output version.** `dbn-go-file split` writes each output with the source file's DBN version. It used to label every output as version 2.
+ * **TUI downloads.** Files are saved to `<job ID>/<file name>` under the working directory, not directly in it. A download whose listing has no `sha256:` hash is refused.
+ * **Listing batch jobs.** Databento's `batch.list_jobs` now returns only each job's ID, state, and received time, so `hist.ListJobs` leaves the other `BatchJob` fields unset. Use `ListJobsWithDetails` or `GetJobDetails` for them.
+ * **File names.** Cached `fetch_range` files and `split` output are percent-encoded when a symbol or dataset contains `/ \ % : * ? " < > |`, a control character, or a trailing dot or space. An existing cache entry is renamed the next time `fetch_range` runs the same query; entries for symbols containing `/` are fetched again.
+ * **Symlinks.** `dbn-go-file split` and batch downloads refuse to write through a symlink inside the destination that leads outside it. The destination itself may still be a symlink.
+ * **Metadata size.** `ReadMetadata` rejects metadata longer than `MaxMetadataLength` (1 GiB by default).
+ * **Live errors.** The "failed to authenticate" error now includes the gateway's error text.
+
+### Details
+
+#### Core library
+
+ * Venues, datasets, and publishers are synced with DBN 0.75. This adds the HKEX venues `Venue_Xhkg` and `Venue_Xhkf`, datasets `Dataset_XhkgOmdc` and `Dataset_XhkfOmdd`, and publishers `Publisher_XhkgOmdcXhkg` and `Publisher_XhkfOmddXhkf`, and picks up the descriptions that upstream renamed. `VENUE_COUNT`, `DATASET_COUNT`, and `PUBLISHER_COUNT` are now 74, 55, and 155.
+ * Add `MaxMetadataLength` (default `DefaultMaxMetadataLength`, 1 GiB; `0` disables the check) and `ErrMetadataTooLarge`. See Security below.
+
+#### Parquet output
+
+ * Undefined prices and timestamps are written as NULL. Prices used to be `9223372036.854776` and timestamps `-1ns` (`1969-12-31`). This covers `price`, `open`/`high`/`low`/`close`, `bid_px_NN`/`ask_px_NN`, imbalance prices, and statistics `price`, and the timestamps `ts_event`, `ts_recv`, `ts_ref`, and imbalance `auction_time`. It matches Databento's Python `to_parquet`.
+ * Imbalance `auction_time` is a nanosecond timestamp column, like the other `ts_*` fields.
+ * Statistics `sequence` is a 32-bit unsigned column, as in the other schemas and as the field is. It was declared 16-bit, so readers wrapped or rejected sequence numbers above 65535.
+ * The `symbol` column is looked up at `ts_recv` for records that carry it (`trades`, `mbp-*`, `cmbp-1`, `bbo-*`, `imbalance`, `statistics`, `status`), matching upstream. Before, `bbo-1s` and `bbo-1m` intervals with no trade had an empty `symbol`. OHLCV records still use `ts_event`.
+
+#### Historical API and `dbn-go-hist`
+
+ * Add `DownloadJob` and `DownloadJobFile`, and the `dbn-go-hist download-job` command (`download`, `dl`). Each file is checked against its listed size and SHA-256 hash, files already verified are skipped, and transient errors are retried (#9, #34, thanks @mfelker).
+ * Add `GetJobDetails` for one job's full description, `ListJobsWithDetails` to list jobs and fill in each one's details (one request per job), and `BatchJob.Progress`. These follow the upstream clients, which changed when `batch.list_jobs` started returning the short form. `dbn-go-hist jobs` now fetches each job's details.
+
+#### Live API
+
+ * Add `LiveClient.Unsubscribe` and `UnsubscriptionRequestMsg`, following Databento's [mid-session unsubscribe](https://databento.com/docs/api-live/client/unsubscribe). It works before or after `Start`, and the gateway acknowledges with a `SystemMsg` carrying `SystemCode_UnsubscribeAck` (#31, thanks @ilyalavrenov).
+ * `Subscribe` and `Unsubscribe` split lists longer than `MaxSymbolsPerControlMessage` (500) across several messages, as the Rust and C++ clients do, instead of sending one unbounded line. Add `SubscriptionRequestMsg.Partial`. Write errors from `Subscribe` are now wrapped.
+ * Control messages are written one at a time, so the messages of a split request cannot be interleaved with another goroutine's, and short writes are completed instead of failing. If a split request fails partway, `PartialSendError` says how many symbols the gateway already holds.
+ * When a `subscribe`, `unsubscribe`, or `start_session` message is only partly written, the client closes the connection. Later calls return `ErrNotConnected` instead of appending to the unfinished line.
+ * Fix a data race between `Stop` and a concurrent `Start`, `Subscribe`, `Unsubscribe`, or `Authenticate`, which could panic in `Start`. `Stop` still interrupts a blocked write.
+ * `Start` wraps the error from reading the gateway's metadata, so `errors.Is` can match causes such as `ErrMetadataTooLarge`.
+
+#### `dbn-go-file`
+
+ * `split` writes each output file with the source's DBN version. Records are copied unchanged, but every output was labelled version 2, so output from version 1 or version 3 input was mislabelled, and version 3 statistics and definition records in it were decoded wrongly.
+ * `split` keeps at most 256 output files open, reopening them in append mode as needed, instead of one per instrument and day. Files with more instruments than the open-file limit now split, and errors closing an output are reported. Where the system's limit is lower than 256, `split` closes its least recently used output and retries.
+
+#### `dbn-go-tui`
+
+ * Press `x` on the Downloads page to cancel the selected download. It is marked `cancelled`, its partial file is removed, and cancelled or failed downloads can be queued again (#5, #33, thanks @mfelker).
+ * Downloads are saved to `<job ID>/<file name>` under the working directory, each through its own temporary file. Two jobs with the same file names, such as `metadata.json`, no longer overwrite each other. A job ID that is not a plain directory name is refused.
+ * The Jobs page fetches each job's details, and keeps the list when some cannot be fetched.
+
+#### MCP data server: the cache
+
+ * `fetch_range` keeps the downloaded DBN (`.dbn.zst`) beside each Parquet file and records the Parquet writer version and the DBN's SHA-256 in the manifest. When the writer changes, entries are rebuilt from the DBN at startup instead of being fetched and billed again. `list_cache` reports `dbn_size_bytes` and `parquet_writer_version`, `total_size_bytes` includes the DBN, and `clear_cache` removes it.
+ * Parquet files and manifests are written to a temporary file and renamed into place. A failed refresh leaves the previous data intact, and `query_cache` never reads a half-written file. Failing to write a manifest is now an error, not a logged warning.
+ * A cached file is a hit only when its manifest matches the requested symbols, symbology types, and dates. Two spellings of the same time, such as `+0100` and `+01:00`, now match; before, the second failed with `conflicting cache entry`.
+ * A cached file with no usable manifest is reported as unverified, and `fetch_range` with `force=true` replaces it. The old file is not overwritten or deleted, because different queries can share a file name. It is renamed to end in `.parquet.unverified`, which keeps it on disk but out of the views, and `clear_cache` removes it.
+ * A forced `fetch_range` and an ordinary one for the same query, made at the same time, share one download. Before, each downloaded the data and it was billed twice.
+ * A cached file that cannot be read is an error that says to fetch again with `force=true`. It used to be reported as a `cache_hit` with zero records.
+ * Caches from v0.11.0 keep working. `imbalance` files that store `auction_time` as an integer, and `statistics` files that declare `sequence` as 16-bit, are converted in the views, so they can be queried alone or beside new files. A sequence number above 65535 in such a statistics file cannot be recovered; fetch the range again with `force=true` to replace it. Entries stored under unencoded file names (symbols containing `:`, for example) are renamed on their next use; before, they were fetched again and counted twice.
+ * A directory that DuckDB cannot read no longer removes every view or stops the server from starting. Its views are left out, and the reason appears in `list_cache` (`view_error`) and `describe_cache` (`error`). This includes a directory where only one file is unreadable, such as an empty file left by an interrupted fetch.
+
+#### MCP data server: queries, limits, and flags
+
+ * Each cached `{dataset}/{schema}` has two views: the raw one (`"XNAS.ITCH/trades"`, nanosecond timestamps) and a plain-named alias (`xnas_itch_trades`) whose timestamps are `TIMESTAMPTZ`, so `date_trunc`, `extract`, and `time_bucket` work without a cast or quoting. `list_cache` reports the alias as `alias_view`.
+ * Add a `describe_cache` tool that lists each view's column names and DuckDB types, optionally for one view. The `query_cache` description now explains the two views, NULL values, and which statements are accepted.
+ * `query_cache` accepts `DESCRIBE`, `SUMMARIZE`, `SHOW TABLES`, FROM-first `SELECT`, and `VALUES`. Statements are checked by the DuckDB engine through ntduckbox instead of a regex on the host, and a rejection says whether it was a forbidden statement, blocked file access, or a binding error.
+ * A truncated `query_cache` result says which limit applied, the row cap or the 10 MB size cap. Result size and elapsed time are logged per query.
+ * One `query_cache` call runs at a time. A call that waits more than 5 seconds for another returns a "still running, retry shortly" error instead of queueing until the 30-second timeout.
+ * Add `--max-session-cost` (default $10), the total estimated cost of all `fetch_range` queries while the server runs, and `--max-query-bytes` (default 1 GiB), the billable size of one query. Before, only the per-query `--max-cost` applied, so repeated or forced queries were unbounded, as were zero-cost queries on flat-rate plans.
+ * `--cache-db` is accepted again as a deprecated flag that does nothing. It was documented through v0.11.0, and launch configurations that passed it had stopped working.
+ * Requires an ntduckbox newer than v0.2.2.
+
+#### Both MCP servers
+
+ * Origins listed with `--sse-allow-origin` may send the `MCP-Protocol-Version` header. Browser clients built on the MCP TypeScript SDK send it after initialization.
+ * Add an optional bearer token for SSE with `--sse-token-file` or `DBN_GO_MCP_SSE_TOKEN`. Listening beyond localhost without one logs a warning.
+
+#### Security
+
+ * **MCP over SSE.** The SSE transport accepted requests from any web page the user visited, which could call tools including `fetch_range` and `clear_cache`. Requests that carry an `Origin` header, or that `Sec-Fetch-Site` marks as cross-site, are now refused unless allowed with `--sse-allow-origin`, and the wildcard `Access-Control-Allow-Origin` header is no longer sent.
+ * **`clear_cache` outside the cache.** It accepted `.` and `..` as dataset or schema names and could delete every `*.json` and `*.parquet` file up to the top of `$HOME` with the default cache location. Both names are rejected, and files are only removed from `{cache}/{dataset}/{schema}` directories.
+ * **`fetch_range` outside the cache.** The caller's `symbols` went into the cache file name unchanged, so `../` in a symbol wrote files outside the cache. Symbols and dates are now percent-encoded. This also fixes symbols containing `/` being cached in a subdirectory that `query_cache` never read.
+ * **Symlinks in the cache.** `clear_cache` and `fetch_range` work through an `os.Root` opened on the cache directory and refuse a `{dataset}` or `{schema}` directory that is a symlink.
+ * **`split` outside the destination.** `dbn-go-file split` joined the source file's dataset and symbols into output paths unchanged, so a crafted DBN file could write outside the destination. Both are now percent-encoded, including the trailing dots and spaces that Windows drops.
+ * **Symlinks in output directories.** `dbn-go-file split`, `hist.DownloadJob`, `hist.DownloadJobFile`, and `dbn-go-tui` downloads followed a symlink already in the output tree. Directories and files are now created through an `os.Root` opened on the destination.
+ * **Trusting the batch file listing.** `dbn-go-tui` used the URL, file name, size, and hash from the listing as given. The API key is now sent only over HTTPS to `databento.com` hosts and is dropped on redirects elsewhere, file names must be plain names, and a file is kept only if its size and SHA-256 hash match. Failed downloads no longer leave `.tmp` files behind.
+ * **Oversized metadata.** `ReadMetadata` buffered whatever length the DBN prelude declared, so a few kilobytes of zstd input, or a hostile live gateway, could force gigabytes of allocation. The length is now capped by `MaxMetadataLength`.
+ * **Unbounded live handshake.** `Authenticate` read gateway control lines with no size limit and no deadline. Lines longer than `MAX_STR_LENGTH` return `ErrControlMessageTooLong`, and the handshake is bounded by `LiveConfig.AuthTimeout` (default `AUTH_TIMEOUT`, 30s).
+ * **Dependency.** `dbn-go-slurp-docs` updates `github.com/gobwas/ws` to v1.5.0 for [GO-2026-6940](https://pkg.go.dev/vuln/GO-2026-6940), an unbounded allocation from a peer-declared WebSocket frame length, reachable through chromedp.
+
+#### Tooling
+
+ * Every CLI reports its VCS revision (with `-dirty` when modified), commit time, Go version, and `GOOS/GOARCH` in `--version` (`-version` on `dbn-go-slurp-docs`). `dbn-go-file` and `dbn-go-hist` add a `version` subcommand with `--json` / `-j` (#16, #32, thanks @mfelker).
 
 ## v0.11.0 (2026-11-07)
 
