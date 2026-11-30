@@ -96,6 +96,39 @@ func databentoGetRequest(urlStr string, apiKey string) ([]byte, error) {
 
 //////////////////////////////////////////////////////////////////////////////
 
+// maxErrorBody is how much of an error response is kept for the error message.
+const maxErrorBody = 4 << 10
+
+// databentoPostFormStream posts the form and copies a successful response to
+// w as it arrives. It returns the number of bytes written. An error response
+// is not written to w; the start of it becomes the error.
+func databentoPostFormStream(urlStr string, apiKey string, form url.Values, accept string, w io.Writer) (int64, error) {
+	req, err := http.NewRequest("POST", urlStr, strings.NewReader(form.Encode()))
+	if err != nil {
+		return 0, err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	if accept != "" {
+		req.Header.Set("Accept", accept)
+	}
+	auth := base64.StdEncoding.EncodeToString([]byte(apiKey + ":"))
+	req.Header.Add("Authorization", "Basic "+auth)
+
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		detail, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
+		return 0, fmt.Errorf("HTTP %s %s", resp.Status, strings.TrimSpace(string(detail)))
+	}
+	return io.Copy(w, resp.Body)
+}
+
+//////////////////////////////////////////////////////////////////////////////
+
 func databentoPostFormRequest(urlStr string, apiKey string, form url.Values, accept string) ([]byte, error) {
 	apiUrl, err := url.Parse(urlStr)
 	if err != nil {
