@@ -88,14 +88,28 @@ func DownloadJob(apiKey string, params DownloadJobParams) ([]string, error) {
 		}
 	}
 
-	jobDir := filepath.Join(outputDir, params.JobID)
+	// Every file is written through a root opened on the output directory, so
+	// a symlink already at the job directory's path cannot send it elsewhere.
+	var root *os.Root
+	defer func() {
+		if root != nil {
+			root.Close()
+		}
+	}()
 	paths := make([]string, 0, len(files))
 	for _, file := range files {
-		path, err := DownloadJobFile(apiKey, file, jobDir)
+		download, err := checkBatchFile(file)
+		if err == nil && root == nil {
+			root, err = openOutputRoot(outputDir)
+		}
+		var relPath string
+		if err == nil {
+			relPath, err = download.into(apiKey, root, params.JobID)
+		}
 		if err != nil {
 			return paths, fmt.Errorf("failed to download %s: %w", file.Filename, err)
 		}
-		paths = append(paths, path)
+		paths = append(paths, filepath.Join(outputDir, relPath))
 	}
 	return paths, nil
 }
@@ -112,67 +126,113 @@ func DownloadJob(apiKey string, params DownloadJobParams) ([]string, error) {
 //
 // If a file with the listed size and hash is already at the path, it is kept
 // and nothing is downloaded. Any other existing file is replaced.
+//
+// destDir may itself be a symlink, but the file is never written through a
+// symlink inside it that leads outside destDir.
 func DownloadJobFile(apiKey string, file BatchFileDesc, destDir string) (string, error) {
 	// Check everything from the listing before touching the disk or network
-	if err := checkDownloadFilename(file.Filename); err != nil {
-		return "", err
-	}
-	wantHash, err := parseSHA256Hash(file.Hash)
+	download, err := checkBatchFile(file)
 	if err != nil {
 		return "", err
 	}
-	if file.Size >= math.MaxInt64 {
-		return "", fmt.Errorf("refusing download with listed size %d", file.Size)
-	}
-	httpsURL := file.Urls["https"]
-	if httpsURL == "" {
-		return "", fmt.Errorf("no https URL listed for %q", file.Filename)
-	}
-	downloadURL, err := url.Parse(httpsURL)
-	if err != nil {
-		return "", fmt.Errorf("invalid download URL: %w", err)
-	}
-	if err := databentoDownloadURLAllowed(downloadURL); err != nil {
-		return "", fmt.Errorf("refusing download URL: %w", err)
-	}
-
 	if destDir == "" {
 		destDir = "."
 	}
-	destPath := filepath.Join(destDir, file.Filename)
-	if filepath.Dir(destPath) != filepath.Clean(destDir) {
-		return "", fmt.Errorf("refusing unsafe file name %q", file.Filename)
-	}
-
-	if complete, err := fileMatches(destPath, file.Size, wantHash); err != nil {
-		return "", err
-	} else if complete {
-		return destPath, nil
-	}
-
-	if err := os.MkdirAll(destDir, 0o755); err != nil {
+	root, err := openOutputRoot(destDir)
+	if err != nil {
 		return "", err
 	}
-	if err := downloadVerified(apiKey, downloadURL, destPath, file.Size, wantHash); err != nil {
+	defer root.Close()
+	relPath, err := download.into(apiKey, root, ".")
+	if err != nil {
 		return "", err
 	}
-	return destPath, nil
+	return filepath.Join(destDir, relPath), nil
 }
 
-// downloadVerified downloads u to a temporary file next to destPath, checks
-// its size and SHA-256 hash, then renames it to destPath.
+// batchDownload is one listed file whose name, size, hash, and URL have been checked.
+type batchDownload struct {
+	name string
+	size uint64
+	hash []byte
+	url  *url.URL
+}
+
+// checkBatchFile checks everything a listing says about a file, without
+// touching the disk or network.
+func checkBatchFile(file BatchFileDesc) (*batchDownload, error) {
+	if err := checkDownloadFilename(file.Filename); err != nil {
+		return nil, err
+	}
+	wantHash, err := parseSHA256Hash(file.Hash)
+	if err != nil {
+		return nil, err
+	}
+	if file.Size >= math.MaxInt64 {
+		return nil, fmt.Errorf("refusing download with listed size %d", file.Size)
+	}
+	httpsURL := file.Urls["https"]
+	if httpsURL == "" {
+		return nil, fmt.Errorf("no https URL listed for %q", file.Filename)
+	}
+	downloadURL, err := url.Parse(httpsURL)
+	if err != nil {
+		return nil, fmt.Errorf("invalid download URL: %w", err)
+	}
+	if err := databentoDownloadURLAllowed(downloadURL); err != nil {
+		return nil, fmt.Errorf("refusing download URL: %w", err)
+	}
+	return &batchDownload{name: file.Filename, size: file.Size, hash: wantHash, url: downloadURL}, nil
+}
+
+// openOutputRoot creates dir if needed and opens a root on it. Files are then
+// created relative to the root, which refuses a path that a symlink would
+// take outside dir.
+func openOutputRoot(dir string) (*os.Root, error) {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, err
+	}
+	return os.OpenRoot(dir)
+}
+
+// into downloads the file to relDir/name inside root, creating relDir if
+// needed, and returns that path relative to root.
+func (d *batchDownload) into(apiKey string, root *os.Root, relDir string) (string, error) {
+	relPath := filepath.Join(relDir, d.name)
+	if filepath.Dir(relPath) != filepath.Clean(relDir) {
+		return "", fmt.Errorf("refusing unsafe file name %q", d.name)
+	}
+
+	if complete, err := fileMatches(root, relPath, d.size, d.hash); err != nil {
+		return "", err
+	} else if complete {
+		return relPath, nil
+	}
+
+	if relDir != "." {
+		if err := root.MkdirAll(relDir, 0o755); err != nil {
+			return "", err
+		}
+	}
+	if err := downloadVerified(apiKey, d.url, root, relPath, d.size, d.hash); err != nil {
+		return "", err
+	}
+	return relPath, nil
+}
+
+// downloadVerified downloads u to a temporary file next to destPath in root,
+// checks its size and SHA-256 hash, then renames it to destPath.
 // Network errors and HTTP 429 and 5xx responses are retried, with backoff, up
 // to downloadRetryMax times.
-func downloadVerified(apiKey string, u *url.URL, destPath string, wantSize uint64, wantHash []byte) (err error) {
-	tmpFile, err := createTempFile(filepath.Dir(destPath), filepath.Base(destPath))
+func downloadVerified(apiKey string, u *url.URL, root *os.Root, destPath string, wantSize uint64, wantHash []byte) (err error) {
+	tmpFile, tmpPath, err := createTempFile(root, filepath.Dir(destPath), filepath.Base(destPath))
 	if err != nil {
 		return err
 	}
-	tmpPath := tmpFile.Name()
 	defer func() {
 		if err != nil {
 			_ = tmpFile.Close()
-			_ = os.Remove(tmpPath)
+			_ = root.Remove(tmpPath)
 		}
 	}()
 
@@ -196,24 +256,25 @@ func downloadVerified(apiKey string, u *url.URL, destPath string, wantSize uint6
 	if err := tmpFile.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmpPath, destPath)
+	return root.Rename(tmpPath, destPath)
 }
 
-// createTempFile opens a new temporary file in dir for base with mode 0666
-// (before umask), unlike os.CreateTemp which hardcodes mode 0600.
-func createTempFile(dir, base string) (*os.File, error) {
+// createTempFile opens a new temporary file for base in dir, a directory
+// inside root, and returns it with its path relative to root. The file has
+// mode 0666 (before umask), unlike os.CreateTemp which hardcodes mode 0600.
+func createTempFile(root *os.Root, dir, base string) (*os.File, string, error) {
 	for range 16 {
 		var suffix [8]byte
 		if _, err := rand.Read(suffix[:]); err != nil {
-			return nil, err
+			return nil, "", err
 		}
-		name := fmt.Sprintf(".%s.%x.tmp", base, suffix)
-		f, err := os.OpenFile(filepath.Join(dir, name), os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o666)
+		path := filepath.Join(dir, fmt.Sprintf(".%s.%x.tmp", base, suffix))
+		f, err := root.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o666)
 		if !errors.Is(err, os.ErrExist) {
-			return f, err
+			return f, path, err
 		}
 	}
-	return nil, errors.New("could not create temporary download file")
+	return nil, "", errors.New("could not create temporary download file")
 }
 
 // downloadAttempt makes one request for u and writes the body to tmpFile,
@@ -294,10 +355,10 @@ type writerFunc func([]byte) (int, error)
 
 func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
 
-// fileMatches reports whether path is a regular file with the given size and
-// SHA-256 hash. A missing file does not match.
-func fileMatches(path string, size uint64, wantHash []byte) (bool, error) {
-	info, err := os.Lstat(path)
+// fileMatches reports whether path, inside root, is a regular file with the
+// given size and SHA-256 hash. A missing file does not match.
+func fileMatches(root *os.Root, path string, size uint64, wantHash []byte) (bool, error) {
+	info, err := root.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	} else if err != nil {
@@ -306,7 +367,7 @@ func fileMatches(path string, size uint64, wantHash []byte) (bool, error) {
 	if !info.Mode().IsRegular() || uint64(info.Size()) != size {
 		return false, nil
 	}
-	f, err := os.Open(path)
+	f, err := root.Open(path)
 	if err != nil {
 		return false, err
 	}

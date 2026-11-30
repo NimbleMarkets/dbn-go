@@ -188,6 +188,50 @@ func TestDownloadJob_DownloadsAllFiles(t *testing.T) {
 	}
 }
 
+// A symlink already at the job directory's path must not send the download
+// outside the output directory.
+func TestDownloadJob_DoesNotFollowSymlinkedJobDir(t *testing.T) {
+	body := "file contents"
+	newFakeBatchServer(t, []BatchFileDesc{fileDesc("a.dbn.zst", body)}, map[string]string{
+		"/v0/job.download/JOB-1/a.dbn.zst": body,
+	})
+	out, outside := t.TempDir(), t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(out, "JOB-1")); err != nil {
+		t.Skipf("cannot create a symlink: %v", err)
+	}
+
+	if paths, err := DownloadJob(testDownloadKey, DownloadJobParams{JobID: "JOB-1", OutputDir: out}); err == nil {
+		t.Errorf("DownloadJob wrote %q through a symlinked job directory", paths)
+	}
+	if got := filesUnder(t, outside); len(got) != 0 {
+		t.Errorf("DownloadJob created %q outside the output directory", got)
+	}
+}
+
+// The output directory itself may be a symlink: it is the place the caller chose.
+func TestDownloadJob_AllowsSymlinkedOutputDir(t *testing.T) {
+	body := "file contents"
+	newFakeBatchServer(t, []BatchFileDesc{fileDesc("a.dbn.zst", body)}, map[string]string{
+		"/v0/job.download/JOB-1/a.dbn.zst": body,
+	})
+	target := t.TempDir()
+	out := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(target, out); err != nil {
+		t.Skipf("cannot create a symlink: %v", err)
+	}
+
+	paths, err := DownloadJob(testDownloadKey, DownloadJobParams{JobID: "JOB-1", OutputDir: out})
+	if err != nil {
+		t.Fatalf("DownloadJob: %v", err)
+	}
+	if want := []string{filepath.Join(out, "JOB-1", "a.dbn.zst")}; !slices.Equal(paths, want) {
+		t.Errorf("paths = %q, want %q", paths, want)
+	}
+	if got := readFile(t, filepath.Join(target, "JOB-1", "a.dbn.zst")); got != body {
+		t.Errorf("a.dbn.zst = %q, want %q", got, body)
+	}
+}
+
 func TestDownloadJob_DownloadsSingleFile(t *testing.T) {
 	a, b := "first file", "second file"
 	files := []BatchFileDesc{fileDesc("a.dbn.zst", a), fileDesc("b.dbn.zst", b)}
@@ -622,7 +666,12 @@ func TestDownloadAttempt_DoesNotRetryLocalWriteError(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tmpFile, err := createTempFile(t.TempDir(), "a.dbn.zst")
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	tmpFile, _, err := createTempFile(root, ".", "a.dbn.zst")
 	if err != nil {
 		t.Fatal(err)
 	}
