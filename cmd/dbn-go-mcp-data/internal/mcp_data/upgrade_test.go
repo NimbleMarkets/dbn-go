@@ -24,6 +24,10 @@ const (
 	testImbalanceDbnZst = "../../../../tests/data/test_data.imbalance.v3.dbn.zst"
 	// Written by the v0.11.0 dbn-go-file from testImbalanceDbnZst: auction_time is UBIGINT.
 	testLegacyImbalanceParquet = "testdata/imbalance.v0.11.0.parquet"
+
+	testStatisticsDbnZst = "../../../../tests/data/test_data.statistics.v3.dbn.zst"
+	// Written by the v0.11.0 dbn-go-file from testStatisticsDbnZst: sequence is USMALLINT.
+	testLegacyStatisticsParquet = "testdata/statistics.v0.11.0.parquet"
 )
 
 func copyTestFile(t *testing.T, src, dst string) {
@@ -705,6 +709,38 @@ func TestLegacyImbalanceAuctionTimeIsReadable(t *testing.T) {
 			// The legacy and current files hold the same records, so every value must agree.
 			if want := "n,types,t,vals\n" + wantRows + ",1," + wantType + ",1\n"; res != want {
 				t.Errorf("mixed=%v: %s = %q, want %q", mixed, view, res, want)
+			}
+		}
+	}
+}
+
+// Statistics files from v0.11.0 declare sequence as a 16-bit column; it is now
+// 32-bit, as the field is. They must stay queryable, alone and beside files
+// from the current writer, with one column type either way.
+func TestLegacyStatisticsSequenceIsReadable(t *testing.T) {
+	// DuckDB takes a glob's column types from the first file it opens, so the
+	// current file is tried on both sides of the legacy one.
+	for _, current := range []string{"", "a_current.parquet", "z_current.parquet"} {
+		s := testServer(t)
+		dir := filepath.Join(s.cacheDir, "GLBX.MDP3", "statistics")
+		copyTestFile(t, testLegacyStatisticsParquet, filepath.Join(dir, "legacy.parquet"))
+		wantRows := "2"
+		if current != "" {
+			if err := file.WriteDbnFileAsParquet(testStatisticsDbnZst, true, filepath.Join(dir, current)); err != nil {
+				t.Fatal(err)
+			}
+			wantRows = "4"
+		}
+		initTestCache(t, s)
+
+		for _, view := range []string{`"GLBX.MDP3/statistics"`, `glbx_mdp3_statistics`} {
+			res, err := s.queryDuckDB(`SELECT count(*) AS n, count(DISTINCT typeof(sequence)) AS types, any_value(typeof(sequence)) AS t, count(DISTINCT sequence) AS vals FROM `+view, queryDuckDBOptions{})
+			if err != nil {
+				t.Fatalf("beside %q: query %s failed: %v", current, view, err)
+			}
+			// The legacy and current files hold the same two records.
+			if want := "n,types,t,vals\n" + wantRows + ",1,UINTEGER,2\n"; res != want {
+				t.Errorf("beside %q: %s = %q, want %q", current, view, res, want)
 			}
 		}
 	}

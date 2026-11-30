@@ -93,26 +93,50 @@ func (v rawView) selectSQL() string {
 	return "SELECT * FROM read_parquet(" + sqlLiteral(v.glob) + ")"
 }
 
-// legacyIntTimestampColumns lists, per schema, the columns that v0.11.0 wrote
-// as unsigned 64-bit nanosecond counts and that are now written as nanosecond
-// timestamps. DuckDB cannot read both encodings of a column through one
-// read_parquet, and the alias view cannot cast the integer form, so files
-// with the old encoding are converted inside the raw view.
-var legacyIntTimestampColumns = map[string][]string{
-	"imbalance": {"auction_time"},
+// legacyColumn is a column that v0.11.0 wrote with a different Parquet type
+// from the current writer's.
+type legacyColumn struct {
+	name    string
+	was     pqschema.LogicalType           // the type v0.11.0 gave the column
+	convert func(quotedName string) string // SQL that yields the current type
+}
+
+// legacyColumns lists, per schema, the columns whose type has changed since
+// v0.11.0. DuckDB takes the types of a read_parquet from the first file it
+// opens, so one read over old and new files gives a type that depends on the
+// file order and can fail on the other files' values. Files with the old type
+// are therefore converted inside the raw view.
+var legacyColumns = map[string][]legacyColumn{
+	// An unsigned 64-bit nanosecond count, now a nanosecond timestamp. The
+	// integer form used UINT64_MAX for an undefined timestamp; the timestamp
+	// form uses NULL.
+	"imbalance": {{
+		name: "auction_time",
+		was:  pqschema.NewIntLogicalType(64, false),
+		convert: func(q string) string {
+			return "CASE WHEN " + q + " > 9223372036854775807 THEN NULL ELSE make_timestamp_ns(" + q + "::BIGINT)::TIMESTAMPTZ_NS END"
+		},
+	}},
+	// Declared as 16-bit, though the sequence number is 32-bit. A sequence
+	// number above 65535 in such a file cannot be recovered through DuckDB.
+	"statistics": {{
+		name:    "sequence",
+		was:     pqschema.NewIntLogicalType(16, false),
+		convert: func(q string) string { return q + "::UINTEGER" },
+	}},
 }
 
 // rawViewForFiles returns the raw view over files, which are the matches of
 // glob in a schemaName directory. It is the plain glob unless some files hold
-// a legacy integer encoding of a timestamp column.
+// a legacy type of a column.
 func rawViewForFiles(schemaName, glob string, files []string) rawView {
-	cols := legacyIntTimestampColumns[schemaName]
+	cols := legacyColumns[schemaName]
 	if len(cols) == 0 {
 		return rawView{glob: glob}
 	}
 	var current, legacy []string
 	for _, f := range files {
-		if hasLegacyIntTimestamps(f, cols) {
+		if hasLegacyColumns(f, cols) {
 			legacy = append(legacy, f)
 		} else {
 			current = append(current, f)
@@ -122,12 +146,10 @@ func rawViewForFiles(schemaName, glob string, files []string) rawView {
 		return rawView{glob: glob}
 	}
 
-	// The integer form used UINT64_MAX for an undefined timestamp; the
-	// timestamp form uses NULL.
 	conv := make([]string, len(cols))
 	for i, c := range cols {
-		q := `"` + c + `"`
-		conv[i] = "CASE WHEN " + q + " > 9223372036854775807 THEN NULL ELSE make_timestamp_ns(" + q + "::BIGINT)::TIMESTAMPTZ_NS END AS " + q
+		q := `"` + c.name + `"`
+		conv[i] = c.convert(q) + " AS " + q
 	}
 	sql := "SELECT * REPLACE (" + strings.Join(conv, ", ") + ") FROM " + readParquetList(legacy)
 	if len(current) > 0 {
@@ -144,10 +166,10 @@ func readParquetList(files []string) string {
 	return "read_parquet([" + strings.Join(lits, ", ") + "])"
 }
 
-// hasLegacyIntTimestamps reports whether the Parquet file at path stores any
-// of cols as an unsigned 64-bit integer. Files stamped with a writer version
-// are known not to, and are not opened.
-func hasLegacyIntTimestamps(path string, cols []string) bool {
+// hasLegacyColumns reports whether the Parquet file at path stores any of cols
+// with its legacy type. Files stamped with a writer version are known not to,
+// and are not opened.
+func hasLegacyColumns(path string, cols []legacyColumn) bool {
 	if m := readManifest(path); m != nil && m.ParquetWriterVersion > 0 {
 		return false
 	}
@@ -157,9 +179,8 @@ func hasLegacyIntTimestamps(path string, cols []string) bool {
 	}
 	defer rdr.Close()
 	schema := rdr.MetaData().Schema
-	uint64Type := pqschema.NewIntLogicalType(64, false)
 	for _, c := range cols {
-		if i := schema.ColumnIndexByName(c); i >= 0 && schema.Column(i).LogicalType().Equals(uint64Type) {
+		if i := schema.ColumnIndexByName(c.name); i >= 0 && schema.Column(i).LogicalType().Equals(c.was) {
 			return true
 		}
 	}
