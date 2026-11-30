@@ -5,6 +5,7 @@ package dbn_test
 import (
 	"bytes"
 	"encoding/binary"
+	"io"
 	"os"
 	"reflect"
 	"testing"
@@ -272,6 +273,47 @@ var fuzzJsonDecoders = []func(*dbn.JsonScanner) error{
 	func(s *dbn.JsonScanner) error { _, err := dbn.JsonScannerDecode[dbn.SystemMsg](s); return err },
 	func(s *dbn.JsonScanner) error { _, err := dbn.JsonScannerDecode[dbn.SymbolMappingMsgV1](s); return err },
 	func(s *dbn.JsonScanner) error { _, err := dbn.JsonScannerDecode[dbn.SymbolMappingMsgV2](s); return err },
+}
+
+// FuzzCompressedReaderFrom feeds arbitrary bytes to the reader that decides
+// whether a stream is zstd. It must not panic or allocate a declared window
+// beyond its limit, and bytes that do not start a zstd stream must come back
+// unchanged.
+func FuzzCompressedReaderFrom(f *testing.F) {
+	f.Add([]byte{})
+	f.Add([]byte("DBN"))
+	f.Add([]byte{0x28, 0xB5, 0x2F, 0xFD})
+	f.Add([]byte{0x28, 0xB5, 0x2F, 0xFD, 0x00, 0x98, 0x09, 0x00, 0x00, 'A'}) // declares a 512 MB window
+	f.Add([]byte{0x53, 0x2A, 0x4D, 0x18, 3, 0, 0, 0, 'a', 'b', 'c'})         // a skippable frame
+	for _, name := range []string{
+		"tests/data/test_data.mbo.v3.dbn",
+		"tests/data/test_data.mbo.v3.dbn.zst",
+		"tests/data/test_data.definition.v3.dbn.zst",
+	} {
+		raw, err := os.ReadFile(name)
+		if err != nil {
+			f.Fatal(err)
+		}
+		f.Add(raw)
+		f.Add(raw[:len(raw)-5])
+	}
+
+	f.Fuzz(func(t *testing.T, raw []byte) {
+		if len(raw) > maxFuzzInput {
+			t.Skip()
+		}
+		const limit = 1 << 20
+		reader := dbn.MakeCompressedReaderFrom(bytes.NewReader(raw), dbn.WithZstdMaxWindow(limit))
+		defer reader.Close()
+		// A small input can decompress to a great deal; read only so much.
+		got, err := io.ReadAll(io.LimitReader(reader, limit))
+
+		isZstd := len(raw) >= 4 && (bytes.Equal(raw[:4], []byte{0x28, 0xB5, 0x2F, 0xFD}) ||
+			(raw[0]&0xF0 == 0x50 && raw[1] == 0x2A && raw[2] == 0x4D && raw[3] == 0x18))
+		if !isZstd && (err != nil || !bytes.Equal(got, raw)) {
+			t.Fatalf("plain input of %d bytes came back as %d bytes, error %v", len(raw), len(got), err)
+		}
+	})
 }
 
 func FuzzJsonScanner(f *testing.F) {
