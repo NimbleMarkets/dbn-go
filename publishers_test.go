@@ -345,14 +345,70 @@ func TestPublisher_JSON(t *testing.T) {
 // Count Constants
 
 func TestCounts(t *testing.T) {
-	if dbn.VENUE_COUNT != 72 {
-		t.Errorf("VENUE_COUNT: got %d, want 72", dbn.VENUE_COUNT)
+	if dbn.VENUE_COUNT != 74 {
+		t.Errorf("VENUE_COUNT: got %d, want 74", dbn.VENUE_COUNT)
 	}
-	if dbn.DATASET_COUNT != 53 {
-		t.Errorf("DATASET_COUNT: got %d, want 53", dbn.DATASET_COUNT)
+	if dbn.DATASET_COUNT != 55 {
+		t.Errorf("DATASET_COUNT: got %d, want 55", dbn.DATASET_COUNT)
 	}
-	if dbn.PUBLISHER_COUNT != 153 {
-		t.Errorf("PUBLISHER_COUNT: got %d, want 153", dbn.PUBLISHER_COUNT)
+	if dbn.PUBLISHER_COUNT != 155 {
+		t.Errorf("PUBLISHER_COUNT: got %d, want 155", dbn.PUBLISHER_COUNT)
+	}
+}
+
+///////////////////////////////////////////////////////////////////////////////
+// HKEX (DBN 0.74)
+
+// The HKEX venues, datasets, and publishers are looked up by name so that the
+// numeric codes are checked against upstream's publishers.rs.
+func TestHkexPublishers(t *testing.T) {
+	tests := []struct {
+		venue, dataset, publisher       string
+		venueID, datasetID, publisherID uint16
+	}{
+		{"XHKG", "XHKG.OMDC", "XHKG.OMDC.XHKG", 73, 54, 154},
+		{"XHKF", "XHKF.OMDD", "XHKF.OMDD.XHKF", 74, 55, 155},
+	}
+
+	for _, tt := range tests {
+		venue, err := dbn.VenueFromString(tt.venue)
+		if err != nil {
+			t.Errorf("VenueFromString(%q): %v", tt.venue, err)
+			continue
+		}
+		dataset, err := dbn.DatasetFromString(tt.dataset)
+		if err != nil {
+			t.Errorf("DatasetFromString(%q): %v", tt.dataset, err)
+			continue
+		}
+		publisher, err := dbn.PublisherFromString(tt.publisher)
+		if err != nil {
+			t.Errorf("PublisherFromString(%q): %v", tt.publisher, err)
+			continue
+		}
+
+		if uint16(venue) != tt.venueID || venue.String() != tt.venue {
+			t.Errorf("venue %q: got %d %q, want %d", tt.venue, uint16(venue), venue.String(), tt.venueID)
+		}
+		if uint16(dataset) != tt.datasetID || dataset.String() != tt.dataset {
+			t.Errorf("dataset %q: got %d %q, want %d", tt.dataset, uint16(dataset), dataset.String(), tt.datasetID)
+		}
+		if uint16(publisher) != tt.publisherID || publisher.String() != tt.publisher {
+			t.Errorf("publisher %q: got %d %q, want %d", tt.publisher, uint16(publisher), publisher.String(), tt.publisherID)
+		}
+
+		if got := publisher.Venue(); got != venue {
+			t.Errorf("%s.Venue(): got %v, want %v", tt.publisher, got, venue)
+		}
+		if got := publisher.Dataset(); got != dataset {
+			t.Errorf("%s.Dataset(): got %v, want %v", tt.publisher, got, dataset)
+		}
+		if got := dataset.Publishers(); len(got) != 1 || got[0] != publisher {
+			t.Errorf("%s.Publishers(): got %v, want [%v]", tt.dataset, got, publisher)
+		}
+		if got, err := dbn.PublisherFromDatasetVenue(dataset, venue); err != nil || got != publisher {
+			t.Errorf("PublisherFromDatasetVenue(%s, %s): got %v, %v, want %v", tt.dataset, tt.venue, got, err, publisher)
+		}
 	}
 }
 

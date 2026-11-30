@@ -24,9 +24,9 @@ const (
 	Venue_Glbx Venue = 1
 	// Nasdaq - All Markets
 	Venue_Xnas Venue = 2
-	// Nasdaq OMX BX
+	// Nasdaq Texas
 	Venue_Xbos Venue = 3
-	// Nasdaq OMX PSX
+	// Nasdaq PSX
 	Venue_Xpsx Venue = 4
 	// Cboe BZX U.S. Equities Exchange
 	Venue_Bats Venue = 5
@@ -40,7 +40,7 @@ const (
 	Venue_Xnys Venue = 9
 	// NYSE National, Inc.
 	Venue_Xcis Venue = 10
-	// NYSE MKT LLC
+	// NYSE American
 	Venue_Xase Venue = 11
 	// NYSE Arca
 	Venue_Arcx Venue = 12
@@ -148,11 +148,11 @@ const (
 	Venue_Ftse Venue = 63
 	// CGIF Intraday Net Asset Values
 	Venue_Inav Venue = 64
-	// CGIF Morning Star
+	// CGIF Morningstar
 	Venue_Mstar Venue = 65
-	// CGIF Crypto Currency
+	// CGIF Cryptocurrency
 	Venue_Cccy Venue = 66
-	// CGIF CBOE Global Indices
+	// CGIF Cboe Global Indices
 	Venue_Cgi Venue = 67
 	// CGIF Definitions
 	Venue_Cdef Venue = 68
@@ -164,9 +164,13 @@ const (
 	Venue_Xose Venue = 71
 	// Databento Core Indices
 	Venue_Dbix Venue = 72
+	// Hong Kong Exchanges and Clearing
+	Venue_Xhkg Venue = 73
+	// Hong Kong Futures Exchange
+	Venue_Xhkf Venue = 74
 )
 
-const VENUE_COUNT = 72
+const VENUE_COUNT = 74
 
 // Returns the string representation of the Venue, or empty string if unknown.
 func (v Venue) String() string {
@@ -315,6 +319,10 @@ func (v Venue) String() string {
 		return "XOSE"
 	case Venue_Dbix:
 		return "DBIX"
+	case Venue_Xhkg:
+		return "XHKG"
+	case Venue_Xhkf:
+		return "XHKF"
 	default:
 		return ""
 	}
@@ -469,6 +477,10 @@ func VenueFromString(str string) (Venue, error) {
 		return Venue_Xose, nil
 	case "DBIX":
 		return Venue_Dbix, nil
+	case "XHKG":
+		return Venue_Xhkg, nil
+	case "XHKF":
+		return Venue_Xhkf, nil
 	default:
 		return Venue_Glbx, fmt.Errorf("unknown venue: '%s'", str)
 	}
@@ -605,11 +617,11 @@ const (
 	Dataset_FtseCgif Dataset = 45
 	// CGIF - Intraday Net Asset Values
 	Dataset_InavCgif Dataset = 46
-	// CGIF - Morning Star
+	// CGIF - Morningstar
 	Dataset_MstarCgif Dataset = 47
-	// CGIF - Crypto Currency
+	// CGIF - Cryptocurrency
 	Dataset_CccyCgif Dataset = 48
-	// CGIF - CBOE Global Indices
+	// CGIF - Cboe Global Indices
 	Dataset_CgiCgif Dataset = 49
 	// Arrowhead FLEX
 	Dataset_XtksFlex Dataset = 50
@@ -619,9 +631,13 @@ const (
 	Dataset_XoseItch Dataset = 52
 	// Databento Core Indices
 	Dataset_DbixCore Dataset = 53
+	// HKEX Orion Securities Market (Unreleased)
+	Dataset_XhkgOmdc Dataset = 54
+	// HKEX Orion Derivatives Market (Unreleased)
+	Dataset_XhkfOmdd Dataset = 55
 )
 
-const DATASET_COUNT = 53
+const DATASET_COUNT = 55
 
 // Returns the string representation of the Dataset, or empty string if unknown.
 func (d Dataset) String() string {
@@ -732,6 +748,10 @@ func (d Dataset) String() string {
 		return "XOSE.ITCH"
 	case Dataset_DbixCore:
 		return "DBIX.CORE"
+	case Dataset_XhkgOmdc:
+		return "XHKG.OMDC"
+	case Dataset_XhkfOmdd:
+		return "XHKF.OMDD"
 	default:
 		return ""
 	}
@@ -847,6 +867,10 @@ func (d Dataset) Publishers() []Publisher {
 		return []Publisher{Publisher_XoseItchXose}
 	case Dataset_DbixCore:
 		return []Publisher{Publisher_DbixCoreMain, Publisher_DbixCoreMsci, Publisher_DbixCoreFtse, Publisher_DbixCoreInav, Publisher_DbixCoreMstar, Publisher_DbixCoreCccy, Publisher_DbixCoreCgi, Publisher_DbixCoreCdef}
+	case Dataset_XhkgOmdc:
+		return []Publisher{Publisher_XhkgOmdcXhkg}
+	case Dataset_XhkfOmdd:
+		return []Publisher{Publisher_XhkfOmddXhkf}
 	default:
 		return nil
 	}
@@ -963,6 +987,10 @@ func DatasetFromString(str string) (Dataset, error) {
 		return Dataset_XoseItch, nil
 	case "DBIX.CORE":
 		return Dataset_DbixCore, nil
+	case "XHKG.OMDC":
+		return Dataset_XhkgOmdc, nil
+	case "XHKF.OMDD":
+		return Dataset_XhkfOmdd, nil
 	default:
 		return Dataset_GlbxMdp3, fmt.Errorf("unknown dataset: '%s'", str)
 	}
@@ -1099,7 +1127,7 @@ const (
 	Publisher_XnysTradesXnys Publisher = 45
 	// Nasdaq QBBO
 	Publisher_XnasQbboXnas Publisher = 46
-	// Nasdaq Trades
+	// Nasdaq NLS
 	Publisher_XnasNlsXnas Publisher = 47
 	// Databento US Equities Plus - NYSE Texas
 	Publisher_EqusPlusXchi Publisher = 48
@@ -1185,7 +1213,7 @@ const (
 	Publisher_XnasBasicXbos Publisher = 88
 	// Nasdaq Basic - Nasdaq PSX
 	Publisher_XnasBasicXpsx Publisher = 89
-	// Databento Equities Summary
+	// Databento US Equities Summary
 	Publisher_EqusSummaryEqus Publisher = 90
 	// NYSE National Trades and BBO
 	Publisher_XcisTradesbboXcis Publisher = 91
@@ -1283,11 +1311,11 @@ const (
 	Publisher_FtseCgifFtse Publisher = 137
 	// CGIF - Intraday Net Asset Values
 	Publisher_InavCgifInav Publisher = 138
-	// CGIF - Morning Star
+	// CGIF - Morningstar
 	Publisher_MstarCgifMstar Publisher = 139
-	// CGIF - Crypto Currency
+	// CGIF - Cryptocurrency
 	Publisher_CccyCgifCccy Publisher = 140
-	// CGIF - CBOE Global Indices
+	// CGIF - Cboe Global Indices
 	Publisher_CgiCgifCgi Publisher = 141
 	// CGIF - Definitions
 	Publisher_MainCgifCdef Publisher = 142
@@ -1305,17 +1333,21 @@ const (
 	Publisher_DbixCoreFtse Publisher = 148
 	// CGIF - Intraday Net Asset Values
 	Publisher_DbixCoreInav Publisher = 149
-	// CGIF - Morning Star
+	// CGIF - Morningstar
 	Publisher_DbixCoreMstar Publisher = 150
-	// CGIF - Crypto Currency
+	// CGIF - Cryptocurrency
 	Publisher_DbixCoreCccy Publisher = 151
-	// CGIF - CBOE Global Indices
+	// CGIF - Cboe Global Indices
 	Publisher_DbixCoreCgi Publisher = 152
 	// CGIF - Definitions
 	Publisher_DbixCoreCdef Publisher = 153
+	// HKEX - Hong Kong Securities Exchange (Unreleased)
+	Publisher_XhkgOmdcXhkg Publisher = 154
+	// HKEX - Hong Kong Futures Exchange (Unreleased)
+	Publisher_XhkfOmddXhkf Publisher = 155
 )
 
-const PUBLISHER_COUNT = 153
+const PUBLISHER_COUNT = 155
 
 // Returns the string representation of the Publisher, or empty string if unknown.
 func (p Publisher) String() string {
@@ -1626,6 +1658,10 @@ func (p Publisher) String() string {
 		return "DBIX.CORE.CGI"
 	case Publisher_DbixCoreCdef:
 		return "DBIX.CORE.CDEF"
+	case Publisher_XhkgOmdcXhkg:
+		return "XHKG.OMDC.XHKG"
+	case Publisher_XhkfOmddXhkf:
+		return "XHKF.OMDD.XHKF"
 	default:
 		return ""
 	}
@@ -1940,6 +1976,10 @@ func (p Publisher) Venue() Venue {
 		return Venue_Cgi
 	case Publisher_DbixCoreCdef:
 		return Venue_Cdef
+	case Publisher_XhkgOmdcXhkg:
+		return Venue_Xhkg
+	case Publisher_XhkfOmddXhkf:
+		return Venue_Xhkf
 	default:
 		return 0
 	}
@@ -2050,6 +2090,10 @@ func (p Publisher) Dataset() Dataset {
 		return Dataset_XoseItch
 	case Publisher_DbixCoreMain, Publisher_DbixCoreMsci, Publisher_DbixCoreFtse, Publisher_DbixCoreInav, Publisher_DbixCoreMstar, Publisher_DbixCoreCccy, Publisher_DbixCoreCgi, Publisher_DbixCoreCdef:
 		return Dataset_DbixCore
+	case Publisher_XhkgOmdcXhkg:
+		return Dataset_XhkgOmdc
+	case Publisher_XhkfOmddXhkf:
+		return Dataset_XhkfOmdd
 	default:
 		return 0
 	}
@@ -2484,6 +2528,14 @@ func PublisherFromDatasetVenue(dataset Dataset, venue Venue) (Publisher, error) 
 		case Venue_Cdef:
 			return Publisher_DbixCoreCdef, nil
 		}
+	case Dataset_XhkgOmdc:
+		if venue == Venue_Xhkg {
+			return Publisher_XhkgOmdcXhkg, nil
+		}
+	case Dataset_XhkfOmdd:
+		if venue == Venue_Xhkf {
+			return Publisher_XhkfOmddXhkf, nil
+		}
 	}
 	return 0, fmt.Errorf("no publisher for dataset %s and venue %s", dataset.String(), venue.String())
 }
@@ -2799,6 +2851,10 @@ func PublisherFromString(str string) (Publisher, error) {
 		return Publisher_DbixCoreCgi, nil
 	case "DBIX.CORE.CDEF":
 		return Publisher_DbixCoreCdef, nil
+	case "XHKG.OMDC.XHKG":
+		return Publisher_XhkgOmdcXhkg, nil
+	case "XHKF.OMDD.XHKF":
+		return Publisher_XhkfOmddXhkf, nil
 	default:
 		return 0, fmt.Errorf("unknown publisher: '%s'", str)
 	}
