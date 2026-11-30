@@ -313,6 +313,24 @@ func (c *interruptedControlConn) Write(p []byte) (int, error) {
 	return c.scriptedConn.Write(p)
 }
 
+// A start_session line that was only partly written cannot be followed by
+// another request: the gateway would read both as one line.
+func TestPartialStartWriteInvalidatesConnection(t *testing.T) {
+	conn := &interruptedControlConn{failAt: 1, partialBytes: 3, entered: make(chan struct{}), release: make(chan struct{})}
+	close(conn.release)
+	c := unsubscribeClient(conn)
+
+	if err := c.Start(); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("Start: %v", err)
+	}
+	if err := c.Subscribe(SubscriptionRequestMsg{Schema: "trades", Symbols: []string{"AAPL"}}); !errors.Is(err, ErrNotConnected) {
+		t.Fatalf("Subscribe after a partial start_session: %v", err)
+	}
+	if !conn.closed || conn.calls != 1 {
+		t.Fatalf("closed=%t, writes=%d", conn.closed, conn.calls)
+	}
+}
+
 func TestIncompleteControlWriteInvalidatesConnection(t *testing.T) {
 	for _, tc := range []struct {
 		name                 string

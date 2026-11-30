@@ -420,7 +420,13 @@ func (c *LiveClient) Start() error {
 		c.writeMu.Unlock()
 		return ErrNotConnected
 	}
-	_, err := writeFull(conn, msg.Encode())
+	encoded := msg.Encode()
+	n, err := writeFull(conn, encoded)
+	if err != nil && n > 0 && n < len(encoded) {
+		// A partial line cannot be followed by another request, so close the
+		// connection before a queued writer can append to it.
+		_ = c.Stop()
+	}
 	c.writeMu.Unlock()
 	if err != nil {
 		return fmt.Errorf("failed to send start: %w", err)
