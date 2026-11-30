@@ -42,7 +42,8 @@ func NewSSEHandler(mcpServer *mcp_server.MCPServer, config SSEConfig) http.Handl
 		opts = append(opts, mcp_server.WithSSECORS(
 			mcp_server.WithCORSAllowedOrigins(config.AllowedOrigins...),
 			mcp_server.WithCORSAllowedMethods(http.MethodGet, http.MethodPost, http.MethodOptions),
-			mcp_server.WithCORSAllowedHeaders("Authorization", "Content-Type"),
+			// MCP clients send MCP-Protocol-Version once it is negotiated.
+			mcp_server.WithCORSAllowedHeaders("Authorization", "Content-Type", "MCP-Protocol-Version"),
 		))
 	}
 	sseServer := mcp_server.NewSSEServer(mcpServer, opts...)

@@ -123,6 +123,32 @@ func TestSSE_AllowsConfiguredOrigin(t *testing.T) {
 	}
 }
 
+// After initialization, the official TypeScript SDK sends MCP-Protocol-Version
+// with every request. A browser only allows that if the preflight response
+// lists the header.
+func TestSSE_PreflightAllowsProtocolVersionHeader(t *testing.T) {
+	const origin = "http://localhost:6274"
+	ts := newSSETestServer(t, SSEConfig{AllowedOrigins: []string{origin}})
+	_, endpoint := openSSE(t, ts, map[string]string{"Origin": origin, "Sec-Fetch-Site": "cross-site"})
+
+	req, _ := http.NewRequest(http.MethodOptions, ts.URL+endpoint, nil)
+	req.Header.Set("Origin", origin)
+	req.Header.Set("Access-Control-Request-Method", http.MethodPost)
+	req.Header.Set("Access-Control-Request-Headers", "content-type, mcp-protocol-version")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("OPTIONS %s: %v", endpoint, err)
+	}
+	resp.Body.Close()
+
+	allowed := strings.ToLower(resp.Header.Get("Access-Control-Allow-Headers"))
+	for _, header := range []string{"authorization", "content-type", "mcp-protocol-version"} {
+		if !strings.Contains(allowed, header) {
+			t.Errorf("preflight allows headers %q, want %s among them", allowed, header)
+		}
+	}
+}
+
 func TestSSE_NeverSendsWildcardCORS(t *testing.T) {
 	const origin = "http://localhost:6274"
 	for _, config := range []SSEConfig{{}, {AllowedOrigins: []string{origin}}} {
