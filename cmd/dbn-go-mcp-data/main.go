@@ -46,11 +46,12 @@ Recommended workflow:
 4. Use get_dataset_range and get_dataset_condition to verify data availability.
 5. Use get_cost to estimate the cost of your query.
 6. Call fetch_range to download and cache the data locally as Parquet.
-7. Use query_cache with SQL to analyze the cached data (via DuckDB views).
+7. Use describe_cache to see the exact column names and types of the cached views.
+8. Use query_cache with SQL to analyze the cached data (via DuckDB views).
 
 Additional discovery tools: list_publishers (venue/source info), list_unit_prices (cost per schema), resolve_symbols (symbol mapping across symbologies).
 
-Cache tools: list_cache (see cached data and view names), query_cache (SQL queries against cached data), clear_cache (remove cached data).
+Cache tools: list_cache (see cached data and view names), describe_cache (column names and types of each view), query_cache (SQL queries against cached data), clear_cache (remove cached data).
 
 The server enforces a per-query budget, a per-query size limit, and a total budget for the session on fetch_range; when a limit is hit, tell the user rather than retrying. For large queries, prefer compact schemas like ohlcv-1d or ohlcv-1h.`
 )

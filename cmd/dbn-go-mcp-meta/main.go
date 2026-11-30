@@ -114,7 +114,7 @@ func main() {
 			config.ApiKey = os.Getenv("DATABENTO_API_KEY")
 		}
 	}
-	requireValOrExit(config.ApiKey, "no API key specified, use --key or --file or set either DATABENTO_API_KEY or DATABENTO_API_KEY_FILE envvar")
+	requireValOrExit(config.ApiKey, "no API key specified, use --key or --key-file or set either DATABENTO_API_KEY or DATABENTO_API_KEY_FILE envvar")
 
 	if config.SSEHostPort == "" {
 		config.SSEHostPort = defaultSSEHostPort
