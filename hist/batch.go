@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	dbn "github.com/NimbleMarkets/dbn-go"
@@ -170,6 +171,7 @@ type BatchJob struct {
 	TsProcessStart time.Time       `json:"ts_process_start,omitempty"` // The timestamp of when the batch job began processing.
 	TsProcessDone  time.Time       `json:"ts_process_done,omitempty"`  // The timestamp of when the batch job finished processing.
 	TsExpiration   time.Time       `json:"ts_expiration,omitempty"`    // The timestamp of when the batch job will expire from the Download center.
+	Progress       *uint8          `json:"progress,omitempty"`         // The progress percentage of the batch job (0-100). Nil for jobs that were just submitted.
 }
 
 // GetRangeParams is the parameters for [`TimeseriesClient::get_range()`].
@@ -285,6 +287,10 @@ func (jobParams *SubmitJobParams) ApplyToURLValues(params *url.Values) error {
 
 // Lists all jobs associated with the given state filter and 'since' date.
 //
+// The batch.list_jobs endpoint returns the short form of each job, so only
+// Id, State, and TsReceived are set. Use GetJobDetails for the full description
+// of one job, or ListJobsWithDetails for all of them.
+//
 // # Errors
 // This function returns an error when it fails to communicate with the Databento API
 // or the API indicates there's an issue with the request.
@@ -315,6 +321,78 @@ func ListJobs(apiKey string, stateFilter string, sinceYMD time.Time) ([]BatchJob
 		return nil, err
 	}
 	return batchJobs, nil
+}
+
+// GetJobDetails returns the full description of the batch job with ID `jobID`.
+//
+// # Errors
+// This function returns an error when it fails to communicate with the Databento API
+// or the API indicates there's an issue with the request.
+func GetJobDetails(apiKey string, jobID string) (*BatchJob, error) {
+	apiUrl := "https://hist.databento.com/v0/batch.get_job_details"
+	baseUrl, err := url.Parse(apiUrl)
+	if err != nil {
+		return nil, err
+	}
+
+	params := url.Values{}
+	params.Add("job_id", jobID)
+	baseUrl.RawQuery = params.Encode()
+
+	body, err := databentoGetRequest(baseUrl.String(), apiKey)
+	if err != nil {
+		return nil, err
+	}
+
+	var batchJob BatchJob
+	if err := json.Unmarshal(body, &batchJob); err != nil {
+		return nil, err
+	}
+	return &batchJob, nil
+}
+
+// jobDetailsConcurrency is the number of batch.get_job_details requests that
+// ListJobsWithDetails makes at once.
+const jobDetailsConcurrency = 4
+
+// ListJobsWithDetails lists jobs like ListJobs and fills in the full description
+// of each with GetJobDetails, in the order of the listing. This makes one
+// request per job.
+//
+// A job whose details cannot be fetched is returned in its short form. The jobs
+// are then returned together with an error that names each such job.
+//
+// # Errors
+// This function returns an error when it fails to communicate with the Databento API
+// or the API indicates there's an issue with the request.
+func ListJobsWithDetails(apiKey string, stateFilter string, sinceYMD time.Time) ([]BatchJob, error) {
+	jobs, err := ListJobs(apiKey, stateFilter, sinceYMD)
+	if err != nil {
+		return nil, err
+	}
+
+	errs := make([]error, len(jobs))
+	limit := make(chan struct{}, jobDetailsConcurrency)
+	var wg sync.WaitGroup
+	for i := range jobs {
+		if jobs[i].Dataset != "" {
+			continue // the listing already has the full description
+		}
+		wg.Add(1)
+		limit <- struct{}{}
+		go func() {
+			defer wg.Done()
+			defer func() { <-limit }()
+			details, err := GetJobDetails(apiKey, jobs[i].Id)
+			if err != nil {
+				errs[i] = fmt.Errorf("failed to get details of job %s: %w", jobs[i].Id, err)
+				return
+			}
+			jobs[i] = *details
+		}()
+	}
+	wg.Wait()
+	return jobs, errors.Join(errs...)
 }
 
 // Lists all files associated with the batch job with ID `jobID`.

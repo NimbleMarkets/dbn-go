@@ -93,8 +93,19 @@ func newFakeBatchServer(t *testing.T, files []BatchFileDesc, bodies map[string]s
 	}))
 	t.Cleanup(s.Close)
 
+	routeHTTPClientTo(t, s.Server)
+	oldRetry, oldWait := downloadRetryMax, downloadRetryWait
+	downloadRetryMax, downloadRetryWait = 0, 0
+	t.Cleanup(func() { downloadRetryMax, downloadRetryWait = oldRetry, oldWait })
+	return s
+}
+
+// routeHTTPClientTo sends every request of the package HTTP client to the TLS
+// test server s for the rest of the test, whatever host the URL names.
+func routeHTTPClientTo(t *testing.T, s *httptest.Server) {
+	t.Helper()
 	addr := s.Listener.Addr().String()
-	oldClient, oldRetry, oldWait := httpClient, downloadRetryMax, downloadRetryWait
+	oldClient := httpClient
 	// Trust the test server's certificate, which is issued for example.com,
 	// whatever host name the request uses.
 	transport := s.Client().Transport.(*http.Transport).Clone()
@@ -103,9 +114,7 @@ func newFakeBatchServer(t *testing.T, files []BatchFileDesc, bodies map[string]s
 		return (&net.Dialer{}).DialContext(ctx, network, addr)
 	}
 	httpClient = &http.Client{Transport: transport}
-	downloadRetryMax, downloadRetryWait = 0, 0
-	t.Cleanup(func() { httpClient, downloadRetryMax, downloadRetryWait = oldClient, oldRetry, oldWait })
-	return s
+	t.Cleanup(func() { httpClient = oldClient })
 }
 
 // filesUnder lists every file under root, relative to root and slash-separated.
