@@ -247,7 +247,9 @@ func TestUnreadableCacheDirectoryIsIsolated(t *testing.T) {
 	s := testServer(t)
 	good := filepath.Join(s.cacheDir, "XNAS.ITCH", "ohlcv-1s")
 	bad := filepath.Join(s.cacheDir, "XNAS.ITCH", "trades")
-	for _, d := range []string{good, bad} {
+	// An interrupted v0.11.0 fetch leaves an empty Parquet file behind.
+	empty := filepath.Join(s.cacheDir, "XNAS.ITCH", "mbp-1")
+	for _, d := range []string{good, bad, empty} {
 		if err := os.MkdirAll(d, 0755); err != nil {
 			t.Fatal(err)
 		}
@@ -258,6 +260,9 @@ func TestUnreadableCacheDirectoryIsIsolated(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(bad, "bad.parquet"), []byte("not parquet"), 0644); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(empty, "empty.parquet"), nil, 0644); err != nil {
+		t.Fatal(err)
+	}
 	initTestCache(t, s)
 
 	res, err := s.queryDuckDB(`SELECT count(*) AS n FROM xnas_itch_ohlcv_1s`, queryDuckDBOptions{})
@@ -265,7 +270,8 @@ func TestUnreadableCacheDirectoryIsIsolated(t *testing.T) {
 		t.Fatalf("healthy view: %q, %v", res, err)
 	}
 	for _, e := range s.listCacheEntries() {
-		if (e.ViewName == "XNAS.ITCH/trades") != (e.ViewError != "") {
+		unreadable := e.ViewName == "XNAS.ITCH/trades" || e.ViewName == "XNAS.ITCH/mbp-1"
+		if unreadable != (e.ViewError != "") {
 			t.Errorf("view_error for %s = %q", e.ViewName, e.ViewError)
 		}
 	}
