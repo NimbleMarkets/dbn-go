@@ -405,6 +405,46 @@ func isTerminal(msg DownloadProgressMsg) bool {
 	return msg.State != DownloadQueued && msg.State != DownloadActive
 }
 
+// A download leaves the active list before its final progress message is sent,
+// so a caller that reacts to that message can queue the file again at once.
+func TestFinalProgressFollowsCompletion(t *testing.T) {
+	// The body does not match the listed hash, so the download fails.
+	server := newRecordingServer(t, true, serveBody("w"))
+	chdirToSubdir(t)
+	dm := cancelTestManager(server)
+	file := batchFile(server, "data.dbn.zst", 1)
+	if !dm.QueueDownload("JOB", file) || !dm.checkQueue() {
+		t.Fatal("download was not started")
+	}
+
+	// While the queue is locked the download cannot leave the active list, so
+	// its final message must not arrive yet.
+	dm.queueMtx.Lock()
+	early := false
+	deadline := time.After(300 * time.Millisecond)
+wait:
+	for {
+		select {
+		case msg := <-dm.ProgressChannel():
+			if isTerminal(msg) {
+				early = true
+				break wait
+			}
+		case <-deadline:
+			break wait
+		}
+	}
+	dm.queueMtx.Unlock()
+	if early {
+		t.Fatal("the final progress message was sent while the download was still active")
+	}
+
+	waitForProgress(t, dm, isTerminal)
+	if !dm.QueueDownload("JOB", file) {
+		t.Error("could not queue the file again right after its final progress message")
+	}
+}
+
 func TestCancelDownload_StopsActiveDownload(t *testing.T) {
 	server := newRecordingServer(t, true, blockingBody("partial"))
 	root := chdirToSubdir(t)

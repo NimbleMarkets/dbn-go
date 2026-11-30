@@ -322,8 +322,10 @@ func (dm *DownloadManager) checkQueue() bool {
 			progressMsg.State = DownloadFailed
 			progressMsg.Error = err
 		}
-		dm.sendProgress(&progressMsg)
+		// Leave the active list before announcing the result, so that a
+		// caller reacting to the announcement can queue the file again.
 		dm.completeDownload(item.Desc, progressMsg.State)
+		dm.sendProgress(&progressMsg)
 	}()
 	return true
 }
