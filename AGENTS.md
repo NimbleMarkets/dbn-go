@@ -67,10 +67,11 @@ go test && go test ./live
 ## Code Style
 
 ### File Header
-All Go files must include:
+All Go files must start with a copyright header. A new file carries the year it is created:
 ```go
-// Copyright (c) 2024-2025 Neomantra Corp
+// Copyright (c) 2026 Neomantra Corp
 ```
+Existing files keep the years they already have, such as `2024-2025`.
 
 ### Naming Conventions
 - **Exported types**: PascalCase (e.g., `DbnScanner`, `OhlcvMsg`)
