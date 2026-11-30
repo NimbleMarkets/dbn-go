@@ -377,21 +377,28 @@ func (dm *DownloadManager) performDownload(ctx context.Context, item DownloadIte
 	auth := base64.StdEncoding.EncodeToString([]byte(dm.databentoApiKey + ":"))
 	req.Header.Add("Authorization", "Basic "+auth)
 
-	if err := os.MkdirAll(item.Desc.JobID, 0o755); err != nil {
+	// Files are created through a root opened on the download directory (the
+	// working directory), so a symlink already at the job directory's path
+	// cannot send the download elsewhere.
+	root, err := os.OpenRoot(".")
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	if err := root.MkdirAll(item.Desc.JobID, 0o755); err != nil {
 		return err
 	}
 	// Give each transfer its own exclusive temporary file in the job's directory,
 	// and atomically rename it into place only after size and SHA-256 verification.
-	tmpFile, err := createDownloadTempFile(item.Desc.JobID, item.Desc.Filename)
+	tmpFile, tmpPath, err := createDownloadTempFile(root, item.Desc.JobID, item.Desc.Filename)
 	if err != nil {
 		return err
 	}
-	tmpPath := tmpFile.Name()
 	keepTmp := false
 	defer func() {
 		tmpFile.Close()
 		if !keepTmp {
-			os.Remove(tmpPath)
+			root.Remove(tmpPath)
 		}
 	}()
 
@@ -463,7 +470,7 @@ func (dm *DownloadManager) performDownload(ctx context.Context, item DownloadIte
 	if err := tmpFile.Close(); err != nil {
 		return err
 	}
-	if err = os.Rename(tmpPath, item.DestFile); err != nil {
+	if err = root.Rename(tmpPath, item.DestFile); err != nil {
 		return err
 	}
 	keepTmp = true
@@ -471,21 +478,22 @@ func (dm *DownloadManager) performDownload(ctx context.Context, item DownloadIte
 	return nil
 }
 
-// createDownloadTempFile opens a new exclusive temporary file in dir for base
-// with mode 0666 (before umask).
-func createDownloadTempFile(dir, base string) (*os.File, error) {
+// createDownloadTempFile opens a new exclusive temporary file for base in dir,
+// a directory inside root, with mode 0666 (before umask). It returns the file
+// and its path relative to root.
+func createDownloadTempFile(root *os.Root, dir, base string) (*os.File, string, error) {
 	for range 16 {
 		var suffix [8]byte
 		if _, err := rand.Read(suffix[:]); err != nil {
-			return nil, err
+			return nil, "", err
 		}
-		name := fmt.Sprintf(".%s.%x.tmp", base, suffix)
-		f, err := os.OpenFile(filepath.Join(dir, name), os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o666)
+		path := filepath.Join(dir, fmt.Sprintf(".%s.%x.tmp", base, suffix))
+		f, err := root.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o666)
 		if !errors.Is(err, os.ErrExist) {
-			return f, err
+			return f, path, err
 		}
 	}
-	return nil, errors.New("could not create temporary download file")
+	return nil, "", errors.New("could not create temporary download file")
 }
 
 // databentoDownloadURLAllowed reports whether the API key may be sent to u:

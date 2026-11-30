@@ -122,6 +122,30 @@ func download(dm *DownloadManager, desc DownloadDesc) error {
 	return dm.performDownload(context.Background(), DownloadItem{Desc: desc, DestFile: filepath.Join(desc.JobID, desc.Filename)})
 }
 
+// A symlink already at the job directory's path must not send the download
+// outside the download directory.
+func TestPerformDownload_DoesNotFollowSymlinkedJobDir(t *testing.T) {
+	const body = "dbn file contents"
+	server := newRecordingServer(t, true, serveBody(body))
+	chdirToSubdir(t)
+	outside := t.TempDir()
+	if err := os.Symlink(outside, "JOB"); err != nil {
+		t.Skipf("cannot create a symlink: %v", err)
+	}
+
+	err := download(testDownloadManager(server), DownloadDesc{
+		JobID: "JOB",
+		Url:   server.URL + "/v0/batch/download/job/data.dbn.zst", Filename: "data.dbn.zst",
+		FileHash: sha256Hash(body), Size: uint64(len(body)),
+	})
+	if err == nil {
+		t.Error("performDownload wrote through a symlinked job directory")
+	}
+	if files := filesUnder(t, outside); len(files) != 0 {
+		t.Errorf("performDownload created %v outside the download directory", files)
+	}
+}
+
 func TestPerformDownload_WritesVerifiedFile(t *testing.T) {
 	const body = "dbn file contents"
 	server := newRecordingServer(t, true, serveBody(body))
