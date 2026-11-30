@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DBN decode benchmark</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 16px/1.45 system-ui, sans-serif; margin: 1.25rem; max-width: 40rem; }
+  h1 { font-size: 1.25rem; margin: 0 0 .5rem; }
+  #status { font-weight: 600; }
+  #status.failed { color: #c0392b; }
+  table { border-collapse: collapse; margin: 1rem 0; font-variant-numeric: tabular-nums; }
+  th, td { padding: .2rem .9rem .2rem 0; text-align: right; }
+  th { font-weight: 600; border-bottom: 1px solid currentColor; }
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: .15rem 1rem; margin: 1rem 0; }
+  dt { opacity: .7; }
+  dd { margin: 0; overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<h1>DBN decode benchmark</h1>
+<p id="status">Loading</p>
+<dl id="facts"></dl>
+<table>
+  <thead><tr><th>Run</th><th>Seconds</th><th>MB/s</th><th>Records/s</th><th>Memory MB</th></tr></thead>
+  <tbody id="runs"></tbody>
+</table>
+<script src="wasm_exec.js"></script>
+<script>
+// Megabytes are 10^6 bytes throughout.
+const MB = 1e6;
+const $ = (id) => document.getElementById(id);
+const setStatus = (text, failed) => { $('status').textContent = text; $('status').classList.toggle('failed', !!failed); };
+const addFact = (name, value) => {
+  const dt = document.createElement('dt'); dt.textContent = name;
+  const dd = document.createElement('dd'); dd.textContent = value;
+  $('facts').append(dt, dd);
+};
+// A download that delivers nothing for this long is given up on. Without it a
+// connection that has gone quiet leaves the page waiting with nothing to show.
+const STALL_MS = 20000;
+
+// download fetches url, which the server says is `expected` bytes, reporting
+// progress as it arrives. It fails, saying how far it got, when the bytes stop.
+async function download(url, expected, onProgress) {
+  const controller = new AbortController();
+  let timer, got = 0;
+  const armTimer = () => { clearTimeout(timer); timer = setTimeout(() => controller.abort(), STALL_MS); };
+  armTimer();
+  try {
+    const response = await fetch(url, { signal: controller.signal });
+    if (!response.ok) throw new Error(`${url}: the server answered ${response.status}`);
+    const out = new Uint8Array(expected);
+    const reader = response.body.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      armTimer();
+      if (got + value.length > expected) throw new Error(`${url}: more than the ${expected} bytes the server has`);
+      out.set(value, got);
+      got += value.length;
+      onProgress(got);
+    }
+    if (got !== expected) throw new Error(`${url}: fetched ${got} bytes, the server has ${expected}`);
+    return out;
+  } catch (err) {
+    if (controller.signal.aborted) {
+      throw new Error(`the download stalled: nothing arrived for ${STALL_MS / 1000} seconds, after ${(got / MB).toFixed(1)} of ${(expected / MB).toFixed(1)} MB`);
+    }
+    throw new Error(`the download failed after ${(got / MB).toFixed(1)} of ${(expected / MB).toFixed(1)} MB: ${err && err.message || err}`);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Let the browser draw before a decode blocks this thread.
+const paint = () => new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
+
+(async () => {
+  const result = {
+    userAgent: navigator.userAgent,
+    hardwareConcurrency: navigator.hardwareConcurrency,
+    deviceMemoryGB: navigator.deviceMemory,
+    crossOriginIsolated: self.crossOriginIsolated,
+    secureContext: self.isSecureContext,
+    startedAt: new Date().toISOString(),
+    runs: [],
+  };
+  try {
+    const config = await (await fetch('config')).json();
+    setStatus('Fetching ' + config.name);
+    const downloadStart = performance.now();
+    const data = await download('data', config.bytes, (got) => {
+      setStatus(`Fetching ${config.name}: ${(got / MB).toFixed(1)} of ${(config.bytes / MB).toFixed(1)} MB`);
+    });
+    result.downloadSeconds = (performance.now() - downloadStart) / 1000;
+
+    setStatus('Starting WebAssembly');
+    const wasmResponse = await fetch('bench.wasm');
+    if (!wasmResponse.ok) throw new Error(await wasmResponse.text());
+    const wasmBytes = await wasmResponse.arrayBuffer();
+    const go = new Go();
+    const compileStart = performance.now();
+    const { instance } = await WebAssembly.instantiate(wasmBytes, go.importObject);
+    result.wasmCompileSeconds = (performance.now() - compileStart) / 1000;
+    go.run(instance); // returns once the Go program is waiting to be called
+    if (typeof dbnBench === 'undefined') throw new Error('the WebAssembly program did not start');
+    // WebAssembly memory only grows, so its size after a run is the peak so far.
+    const memoryBytes = () => instance.exports.mem.buffer.byteLength;
+    result.wasmBytes = wasmBytes.byteLength;
+    result.goVersion = dbnBench.goVersion;
+    result.wasmMemoryAtStartBytes = memoryBytes();
+
+    const loadStart = performance.now();
+    const loaded = dbnBench.load(data);
+    if (loaded.error) throw new Error(loaded.error);
+    result.loadSeconds = (performance.now() - loadStart) / 1000;
+
+    addFact('Input', `${config.name}, ${(config.bytes / MB).toFixed(1)} MB`);
+    addFact('WebAssembly', `${(result.wasmBytes / MB).toFixed(1)} MB, ${result.goVersion}`);
+    addFact('Browser', navigator.userAgent);
+    if (!self.isSecureContext) {
+      // Measured: Safari decodes 15 to 30 times slower on a page like this.
+      addFact('Warning', 'This page is not a secure context: it came over plain http from an address that is not localhost. Safari runs WebAssembly many times slower here, so these numbers are not a measurement. Open it over https.');
+    }
+
+    for (let i = 0; i < config.runs; i++) {
+      setStatus(`Decoding, run ${i + 1} of ${config.runs}`);
+      await paint();
+      const start = performance.now();
+      const r = dbnBench.decode();
+      const seconds = (performance.now() - start) / 1000;
+      if (r.error) throw new Error(r.error);
+      if (r.records !== config.records) {
+        throw new Error(`decoded ${r.records} records, the server counted ${config.records}`);
+      }
+      result.input = {
+        name: config.name, bytes: config.bytes, plainBytes: r.plainBytes, records: r.records,
+        dataset: r.dataset, schema: r.schema, dbnVersion: r.dbnVersion, firstTs: r.firstTs, lastTs: r.lastTs,
+      };
+      const run = {
+        seconds, goSeconds: r.seconds, wasmMemoryBytes: memoryBytes(),
+        goSysBytes: r.goSysBytes, goHeapBytes: r.goHeapBytes, goAllocBytes: r.goAllocBytes, goGCs: r.goGCs,
+      };
+      result.runs.push(run);
+      const row = $('runs').insertRow();
+      for (const cell of [
+        i + 1, seconds.toFixed(3), (r.plainBytes / MB / seconds).toFixed(1),
+        Math.round(r.records / seconds).toLocaleString('en-US'), (run.wasmMemoryBytes / MB).toFixed(1),
+      ]) row.insertCell().textContent = cell;
+    }
+    result.wasmMemoryBytes = memoryBytes();
+    addFact('Decoded', `${result.input.records.toLocaleString('en-US')} ${result.input.schema} records, ${(result.input.plainBytes / MB).toFixed(1)} MB of DBN`);
+    setStatus('Done');
+  } catch (err) {
+    result.error = String(err && err.message || err);
+    setStatus('Failed: ' + result.error, true);
+  }
+  try {
+    const sent = await fetch('result', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(result) });
+    if (!sent.ok) throw new Error('the server answered ' + sent.status);
+    if (!result.error) setStatus('Done. Results sent.');
+  } catch (err) {
+    setStatus('Could not send the results: ' + String(err && err.message || err), true);
+  }
+})();
+</script>
+</body>
+</html>
