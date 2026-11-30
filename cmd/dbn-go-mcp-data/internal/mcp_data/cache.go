@@ -256,21 +256,32 @@ func (s *Server) writeCacheParquet(sourceFile string, forceZstdInput bool, parqu
 	if !isRealSchemaDirInRoot(root, relSchemaDir) {
 		return fmt.Errorf("refusing to write through symlinked cache directory: %s", relSchemaDir)
 	}
-	if info, err := root.Lstat(relParquet); err == nil && !info.Mode().IsRegular() {
-		return fmt.Errorf("refusing to overwrite non-regular cache file: %s", relParquet)
+	replacing := false // a data file is already at the path
+	if info, err := root.Lstat(relParquet); err == nil {
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("refusing to overwrite non-regular cache file: %s", relParquet)
+		}
+		replacing = true
 	}
 
-	return atomicCacheWrite(root, relParquet, 0666, func(w io.Writer) error {
+	err = atomicCacheWrite(root, relParquet, 0666, func(w io.Writer) error {
 		if err := file.WriteDbnFileToParquetWriter(sourceFile, forceZstdInput, w); err != nil {
 			return err
 		}
 		// Publish the identity before the new parquet becomes visible. An
 		// interrupted fetch can leave a sidecar, which lookups ignore without data.
-		if newEntry != nil {
+		if newEntry != nil && !replacing {
 			return writeManifestInRoot(root, relParquet, *newEntry)
 		}
 		return nil
 	})
+	if err != nil || newEntry == nil || !replacing {
+		return err
+	}
+	// The file being replaced had no manifest that verified it. A manifest
+	// written before the new data was in place would vouch for the old data
+	// if the replacement failed, so it is written only now.
+	return writeManifestInRoot(root, relParquet, *newEntry)
 }
 
 // writeCacheDbn keeps a copy of the zstd DBN in sourceFile beside parquetPath
@@ -410,8 +421,12 @@ func atomicCacheWrite(root *os.Root, dst string, perm os.FileMode, write func(io
 	if err := errors.Join(writeErr, f.Close()); err != nil {
 		return err
 	}
-	return root.Rename(tmp, dst)
+	return renameCacheFile(root, tmp, dst)
 }
+
+// renameCacheFile moves a finished temporary file into place. It is a
+// variable so that tests can make the move fail.
+var renameCacheFile = (*os.Root).Rename
 
 // writeCacheManifest writes a sidecar JSON manifest for parquetPath using
 // filesystem operations rooted at s.cacheDir.
@@ -561,6 +576,14 @@ func (s *Server) lookupCacheEntry(path string, want CacheManifest, replaceUnveri
 	if !isRealSchemaDirInRoot(root, dir) {
 		return nil, fmt.Errorf("refusing symlinked cache directory %q", dir)
 	}
+	// A view can name the directory's files one by one, so the views are
+	// rebuilt after a file is renamed, even if the renaming then failed.
+	moved := false
+	defer func() {
+		if moved {
+			_ = s.refreshViews()
+		}
+	}()
 	name := filepath.Base(rel)
 	existing, err := entryManifest(schema, name)
 	if replaceUnverified && errors.Is(err, errUnverifiedEntry) {
@@ -570,6 +593,7 @@ func (s *Server) lookupCacheEntry(path string, want CacheManifest, replaceUnveri
 		return nil, err
 	}
 	if existing != nil && !want.sameQuery(*existing) {
+		moved = true
 		if err := promoteLegacy(schema, name, *existing, make(map[string]bool)); err != nil {
 			return nil, err
 		}
@@ -588,6 +612,7 @@ func (s *Server) lookupCacheEntry(path string, want CacheManifest, replaceUnveri
 			return nil, err
 		}
 		if owner != nil && want.sameQuery(*owner) {
+			moved = true
 			if err := promoteLegacy(schema, legacy, *owner, make(map[string]bool)); err != nil {
 				return nil, err
 			}
@@ -684,11 +709,16 @@ func (s *Server) refreshViews() error {
 		return nil
 	}
 	ctx := context.Background()
-	raw := s.scanRawViews()
-	broken := map[string]string{}
+	raw, broken := s.scanRawViews()
+	if s.Logger != nil {
+		for viewName, reason := range broken {
+			s.Logger.Warn("skipping unreadable cache view", "view", viewName, "error", reason)
+		}
+	}
 
 	err := s.box.SetAllViews(ctx, s.viewSet(raw))
 	if err != nil {
+		probed := len(raw)
 		for viewName, v := range raw {
 			_, schema, _ := strings.Cut(viewName, "/")
 			probe := aliasSelectSQL("("+v.selectSQL()+")", schema) + " LIMIT 0"
@@ -701,7 +731,8 @@ func (s *Server) refreshViews() error {
 				}
 			}
 		}
-		if len(broken) > 0 {
+		// Set the views again only if the probes found one to leave out.
+		if len(raw) < probed {
 			err = s.box.SetAllViews(ctx, s.viewSet(raw))
 		}
 	}
@@ -727,8 +758,13 @@ func (s *Server) viewError(viewName string) string {
 
 // scanRawViews returns the raw view for every {dataset}/{schema} directory
 // that holds Parquet files, keyed by view name.
-func (s *Server) scanRawViews() map[string]rawView {
-	views := map[string]rawView{}
+//
+// A view reads every file of its directory, and DuckDB only opens most of
+// them when a query runs, so one unreadable file fails every query of the
+// view without failing its creation. Such a directory gets no view; broken
+// gives the reason by view name.
+func (s *Server) scanRawViews() (views map[string]rawView, broken map[string]string) {
+	views, broken = map[string]rawView{}, map[string]string{}
 	datasets, _ := os.ReadDir(s.cacheDir)
 	for _, ds := range datasets {
 		if !ds.IsDir() || !isSafeName(ds.Name()) {
@@ -741,12 +777,41 @@ func (s *Server) scanRawViews() map[string]rawView {
 			}
 			parquetGlob := filepath.Join(s.cacheDir, ds.Name(), sc.Name(), "*.parquet")
 			matches, _ := filepath.Glob(parquetGlob)
-			if len(matches) > 0 {
-				views[ds.Name()+"/"+sc.Name()] = rawViewForFiles(sc.Name(), parquetGlob, matches)
+			if len(matches) == 0 {
+				continue
 			}
+			viewName := ds.Name() + "/" + sc.Name()
+			if i := slices.IndexFunc(matches, func(path string) bool { return !isParquetFile(path) }); i >= 0 {
+				broken[viewName] = filepath.Base(matches[i]) + " is not a readable Parquet file"
+				continue
+			}
+			views[viewName] = rawViewForFiles(sc.Name(), parquetGlob, matches)
 		}
 	}
-	return views
+	return views, broken
+}
+
+// isParquetFile reports whether path starts and ends with the Parquet magic
+// bytes. An empty file or one cut short by an interrupted write does not.
+func isParquetFile(path string) bool {
+	const magic = "PAR1"
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || info.Size() < int64(3*len(magic)) { // two magics and a footer length
+		return false
+	}
+	var head, tail [len(magic)]byte
+	if _, err := f.ReadAt(head[:], 0); err != nil {
+		return false
+	}
+	if _, err := f.ReadAt(tail[:], info.Size()-int64(len(magic))); err != nil {
+		return false
+	}
+	return string(head[:]) == magic && string(tail[:]) == magic
 }
 
 // viewSet builds the raw views plus one alias view per raw view, all replaced

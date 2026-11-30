@@ -88,6 +88,109 @@ func TestForcedFetchReplacesUnverifiedEntry(t *testing.T) {
 	}
 }
 
+// A forced fetch that fails while replacing an unverified file must leave the
+// old file unverified: its contents were never matched to the query.
+func TestFailedForcedReplacementLeavesEntryUnverified(t *testing.T) {
+	s := testServerWithDB(t)
+	want := CacheManifest{Symbols: []string{"AAPL"}, StypeIn: "raw_symbol", StypeOut: "instrument_id", Start: "2020-12-28", End: "2020-12-29"}
+	path := s.cacheParquetPath("XNAS.ITCH", "ohlcv-1s", "AAPL", want.StypeIn, want.StypeOut, want.Start, want.End)
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("no manifest"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	// The new Parquet file is converted, but moving it into place fails.
+	failure := errors.New("rename failed")
+	rename := renameCacheFile
+	renameCacheFile = func(root *os.Root, from, to string) error {
+		if strings.HasSuffix(to, ".parquet") {
+			return failure
+		}
+		return rename(root, from, to)
+	}
+	t.Cleanup(func() { renameCacheFile = rename })
+
+	if err := s.writeCacheParquet(testOhlcvDbnZst, true, path, &want); !errors.Is(err, failure) {
+		t.Fatalf("writeCacheParquet: %v, want the rename failure", err)
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != "no manifest" {
+		t.Fatalf("old file is now %q (err %v), want it kept", got, err)
+	}
+	if info, err := s.lookupCacheEntry(path, want, false); !errors.Is(err, errUnverifiedEntry) {
+		t.Fatalf("lookup after the failed replacement: info=%v, err=%v; want errUnverifiedEntry", info, err)
+	}
+}
+
+// A cache hit that renames a v0.11.0 file to its encoded name must not leave
+// the views reading the old name.
+func TestCacheHitMigrationKeepsViewQueryable(t *testing.T) {
+	s := testServer(t)
+	want := CacheManifest{Symbols: []string{"ES:BF"}, StypeIn: "raw_symbol", StypeOut: "instrument_id", Start: "2020-12-28", End: "2020-12-29"}
+	dir := filepath.Join(s.cacheDir, "XNAS.ITCH", "imbalance")
+	legacyPath := filepath.Join(dir, want.filename(true))
+	copyTestFile(t, testLegacyImbalanceParquet, legacyPath)
+	if err := writeManifest(legacyPath, want); err != nil {
+		t.Fatal(err)
+	}
+	initTestCache(t, s)
+
+	const query = `SELECT count(*) AS n FROM xnas_itch_imbalance`
+	if res, err := s.queryDuckDB(query, queryDuckDBOptions{}); err != nil || res != "n\n2\n" {
+		t.Fatalf("before the cache hit: %q, %v", res, err)
+	}
+
+	path := s.cacheParquetPath("XNAS.ITCH", "imbalance", "ES:BF", want.StypeIn, want.StypeOut, want.Start, want.End)
+	if path == legacyPath {
+		t.Fatalf("the encoded path equals the legacy path %q", legacyPath)
+	}
+	params := &mcp_meta.CommonParams{Dataset: "XNAS.ITCH", SchemaStr: "imbalance", Symbols: want.Symbols, StypeIn: dbn.SType_RawSymbol, StartStr: want.Start, EndStr: want.End}
+	if _, hit, err := s.cachedFetchRangeResult(path, "XNAS.ITCH/imbalance", params, "ES:BF", want, false); err != nil || !hit {
+		t.Fatalf("cache lookup: hit=%v, err=%v; want a hit", hit, err)
+	}
+	if _, err := os.Stat(legacyPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the legacy file was not renamed: %v", err)
+	}
+
+	if res, err := s.queryDuckDB(query, queryDuckDBOptions{}); err != nil || res != "n\n2\n" {
+		t.Errorf("after the cache hit: %q, %v", res, err)
+	}
+}
+
+// An unreadable file beside a healthy one in the same directory breaks every
+// query of that view, so the view must be reported as broken.
+func TestUnreadableFileBesideHealthyFileIsReported(t *testing.T) {
+	s := testServer(t)
+	healthy := filepath.Join(s.cacheDir, "XNAS.ITCH", "ohlcv-1s")
+	mixed := filepath.Join(s.cacheDir, "GLBX.MDP3", "ohlcv-1s")
+	for _, d := range []string{healthy, mixed} {
+		if err := os.MkdirAll(d, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, path := range []string{filepath.Join(healthy, "ok.parquet"), filepath.Join(mixed, "a.parquet")} {
+		if err := file.WriteDbnFileAsParquet(testOhlcvDbnZst, true, path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// An interrupted v0.11.0 fetch leaves an empty Parquet file behind.
+	if err := os.WriteFile(filepath.Join(mixed, "z.parquet"), nil, 0644); err != nil {
+		t.Fatal(err)
+	}
+	initTestCache(t, s)
+
+	if reason := s.viewError("GLBX.MDP3/ohlcv-1s"); !strings.Contains(reason, "z.parquet") {
+		t.Errorf("view error for the mixed directory = %q, want it to name z.parquet", reason)
+	}
+	if reason := s.viewError("XNAS.ITCH/ohlcv-1s"); reason != "" {
+		t.Errorf("view error for the healthy directory = %q, want none", reason)
+	}
+	if res, err := s.queryDuckDB(`SELECT count(*) AS n FROM xnas_itch_ohlcv_1s`, queryDuckDBOptions{}); err != nil || res != "n\n2\n" {
+		t.Errorf("healthy view: %q, %v", res, err)
+	}
+}
+
 // Forcing must not disturb an unverified file sitting at the legacy name.
 func TestForcedLookupLeavesUnverifiedLegacyFile(t *testing.T) {
 	s := testServer(t)
