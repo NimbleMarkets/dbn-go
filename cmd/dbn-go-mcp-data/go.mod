@@ -9,6 +9,7 @@ require (
 	github.com/apache/arrow-go/v18 v18.8.0
 	github.com/duckdb/duckdb-go/v2 v2.20000.0
 	github.com/mark3labs/mcp-go v1.5.0
+	github.com/relvacode/iso8601 v1.8.3
 	github.com/spf13/pflag v1.1.0
 	golang.org/x/sync v0.24.0
 	nimbleterminal.dev/ntduckbox v0.3.0
@@ -43,7 +44,6 @@ require (
 	github.com/klauspost/cpuid/v2 v2.4.2 // indirect
 	github.com/neomantra/ymdflag v0.2.0 // indirect
 	github.com/pierrec/lz4/v4 v4.1.33 // indirect
-	github.com/relvacode/iso8601 v1.8.3 // indirect
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3 // indirect
 	github.com/spf13/cast v1.10.0 // indirect
 	github.com/valyala/fastjson v1.6.10 // indirect

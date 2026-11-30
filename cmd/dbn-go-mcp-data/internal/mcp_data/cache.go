@@ -22,6 +22,7 @@ import (
 
 	"github.com/NimbleMarkets/dbn-go"
 	"github.com/NimbleMarkets/dbn-go/internal/file"
+	"github.com/relvacode/iso8601"
 	"nimbleterminal.dev/ntduckbox"
 )
 
@@ -448,7 +449,19 @@ func (m CacheManifest) normalizedQuery() CacheManifest {
 
 func (m CacheManifest) sameQuery(other CacheManifest) bool {
 	return m.StypeIn == other.StypeIn && m.StypeOut == other.StypeOut &&
-		m.Start == other.Start && m.End == other.End && slices.Equal(m.Symbols, other.Symbols)
+		sameInstant(m.Start, other.Start) && sameInstant(m.End, other.End) && slices.Equal(m.Symbols, other.Symbols)
+}
+
+// sameInstant reports whether two start or end strings name the same time.
+// Different spellings of one instant, such as the offsets "+01:00" and
+// "+0100", can map to the same cache file name.
+func sameInstant(a, b string) bool {
+	if a == b {
+		return true
+	}
+	ta, errA := iso8601.ParseString(a)
+	tb, errB := iso8601.ParseString(b)
+	return errA == nil && errB == nil && ta.Equal(tb)
 }
 
 func (m CacheManifest) filename(legacy bool) string {

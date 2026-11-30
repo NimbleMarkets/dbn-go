@@ -1325,6 +1325,47 @@ func TestCacheParquetRefreshPreservesPreviousData(t *testing.T) {
 	}
 }
 
+// "+01:00" and "+0100" name the same instant and the same cache file, so a
+// request that spells the offset differently is the same query.
+func TestCacheLookupMatchesEquivalentTimestampSpellings(t *testing.T) {
+	s := testServerWithDB(t)
+	dir := filepath.Join(s.cacheDir, "XNAS.ITCH", "ohlcv-1s")
+	cached := CacheManifest{Symbols: []string{"AAPL"}, StypeIn: "raw_symbol", StypeOut: "instrument_id", Start: "2020-12-28T01:00:00+01:00", End: "2020-12-29T01:00:00+01:00"}
+	path := filepath.Join(dir, cached.filename(false))
+	if err := s.writeCacheParquet("../../../../tests/data/test_data.ohlcv-1s.dbn", false, path, &cached); err != nil {
+		t.Fatal(err)
+	}
+
+	want := cached
+	want.Start, want.End = "2020-12-28T01:00:00+0100", "2020-12-29T01:00:00+0100"
+	if got := filepath.Join(dir, want.filename(false)); got != path {
+		t.Fatalf("the two spellings name different files: %s and %s", got, path)
+	}
+	info, err := s.lookupCacheEntry(path, want, false)
+	if err != nil || info == nil {
+		t.Fatalf("lookup with the other spelling: info=%v, err=%v; want a hit", info, err)
+	}
+}
+
+func TestSameQueryComparesInstants(t *testing.T) {
+	base := CacheManifest{Symbols: []string{"AAPL"}, StypeIn: "raw_symbol", StypeOut: "instrument_id", Start: "2020-12-28T00:00:00Z", End: "2020-12-29T00:00:00Z"}
+	for _, tc := range []struct {
+		start string
+		want  bool
+	}{
+		{"2020-12-28T00:00:00Z", true},
+		{"2020-12-28T01:00:00+01:00", true},  // the same instant
+		{"2020-12-28T00:00:00+01:00", false}, // an hour earlier
+		{"not a time", false},
+	} {
+		other := base
+		other.Start = tc.start
+		if got := base.sameQuery(other); got != tc.want {
+			t.Errorf("sameQuery with start %q = %v, want %v", tc.start, got, tc.want)
+		}
+	}
+}
+
 func TestCacheLookupDisplacesPercentEncodedLegacyOwner(t *testing.T) {
 	s := testServer(t)
 	dir := filepath.Join(s.cacheDir, "GLBX.MDP3", "trades")
