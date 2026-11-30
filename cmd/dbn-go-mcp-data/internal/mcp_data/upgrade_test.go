@@ -340,6 +340,46 @@ func TestLookupSetsAsideLegacyFileBesideVerifiedEntry(t *testing.T) {
 	}
 }
 
+// An unverified file at the requested name must not hide a verified v0.11.0
+// entry for the same query at its legacy name. The verified entry takes the
+// requested name and the unverified file is set aside, with or without force.
+// Before, force=true failed with the same "use force=true" error.
+func TestVerifiedLegacyEntryReplacesUnverifiedFileAtRequestedName(t *testing.T) {
+	for _, force := range []bool{false, true} {
+		t.Run(fmt.Sprintf("force=%v", force), func(t *testing.T) {
+			s := testServer(t)
+			want := CacheManifest{Symbols: []string{"ES:BF"}, StypeIn: "raw_symbol", StypeOut: "instrument_id", Start: "2020-12-28", End: "2020-12-29"}
+			legacy := legacyOhlcvEntry(t, s, want)
+			if err := writeManifest(legacy, want); err != nil {
+				t.Fatal(err)
+			}
+			path := glbxOhlcvPath(s, want)
+			if err := os.WriteFile(path, []byte("no manifest"), 0644); err != nil {
+				t.Fatal(err)
+			}
+
+			info, err := s.lookupCacheEntry(path, want, force)
+			if err != nil || info == nil {
+				t.Fatalf("lookup: info=%v, err=%v; want the verified entry", info, err)
+			}
+			// The requested name now holds the verified data, and the file
+			// that was there is kept beside it.
+			if got, err := os.ReadFile(path + unverifiedSuffix); err != nil || string(got) != "no manifest" {
+				t.Errorf("the unverified file was not kept intact: %q, %v", got, err)
+			}
+			if !isParquetFile(path) {
+				t.Error("the requested name does not hold the verified Parquet data")
+			}
+			if _, err := os.Stat(legacy); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("the verified entry was not moved from its legacy name (stat err %v)", err)
+			}
+			if m := readManifest(path); !m.verifiesQuery() || !want.sameQuery(m.normalizedQuery()) {
+				t.Errorf("manifest at the requested name = %+v; want the query's", m)
+			}
+		})
+	}
+}
+
 // Files set aside as unverified are not left behind when the cache is cleared.
 func TestClearCacheRemovesSetAsideFiles(t *testing.T) {
 	s := testServer(t)

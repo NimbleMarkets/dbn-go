@@ -632,6 +632,10 @@ func promoteLegacy(root *os.Root, src string, owner CacheManifest, moving map[st
 // Once the requested name holds a verified entry, an unverified file at the
 // legacy name no longer fails the lookup. It is set aside (see
 // setAsideUnverified) so that the views do not count its rows as well.
+//
+// The reverse case needs no refetch either: when the legacy name holds a
+// verified entry for the query, an unverified file at the requested name is
+// set aside and the verified entry is moved to the requested name.
 func (s *Server) lookupCacheEntry(path string, want CacheManifest, replaceUnverified bool) (os.FileInfo, error) {
 	rel, ok := cacheRelFilePath(path, s.cacheDir)
 	if !ok {
@@ -664,8 +668,11 @@ func (s *Server) lookupCacheEntry(path string, want CacheManifest, replaceUnveri
 	}()
 	name := filepath.Base(rel)
 	existing, err := entryManifest(schema, name)
-	if replaceUnverified && errors.Is(err, errUnverifiedEntry) {
-		existing, err = nil, nil
+	// An unverified file at the requested name does not end the lookup yet:
+	// a verified entry for the query may sit at its legacy name.
+	var unverified error
+	if errors.Is(err, errUnverifiedEntry) {
+		unverified, existing, err = err, nil, nil
 	}
 	if err != nil {
 		return nil, err
@@ -703,15 +710,34 @@ func (s *Server) lookupCacheEntry(path string, want CacheManifest, replaceUnveri
 			owner, err = nil, nil
 		}
 		if err != nil {
+			if unverified != nil && errors.Is(err, errUnverifiedEntry) {
+				err = unverified // report the requested name, not the legacy one
+			}
 			return nil, err
 		}
 		if owner != nil && want.sameQuery(*owner) {
 			moved = true
+			if unverified != nil {
+				// The verified entry takes the requested name. The unverified
+				// file there is kept, out of the views. promoteLegacy would
+				// otherwise stop at it, even for a forced fetch.
+				aside, err := setAsideUnverified(schema, name)
+				if err != nil {
+					return nil, err
+				}
+				if s.Logger != nil {
+					s.Logger.Warn("set aside unverified cache file", "file", name, "as", aside)
+				}
+				unverified = nil
+			}
 			if err := promoteLegacy(schema, legacy, *owner, make(map[string]bool)); err != nil {
 				return nil, err
 			}
 			existing = owner
 		}
+	}
+	if unverified != nil && !replaceUnverified {
+		return nil, unverified
 	}
 	if existing == nil {
 		return nil, nil
