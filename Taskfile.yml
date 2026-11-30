@@ -66,6 +66,7 @@ tasks:
     desc: 'Clean all'
     cmds:
       - rm -f bin/dbn-go-file bin/dbn-go-hist bin/dbn-go-live bin/dbn-go-live-server bin/dbn-go-mcp-meta bin/dbn-go-mcp-data bin/dbn-go-tui bin/dbn-go-slurp-docs
+      - rm -rf bin/dbn-go-wasm-bench bin/wasm-bench
 
   docker-build:
     desc: 'Docker build'
@@ -138,6 +139,37 @@ tasks:
       - go -C ./cmd/dbn-go-slurp-docs build -mod=readonly -o /dev/null ./...
       - go -C ./cmd/dbn-go-slurp-docs vet -mod=readonly ./...
 
+  cross-wasm:
+    desc: 'Compile the library packages for js/wasm and run the WebAssembly tests under Node'
+    env:
+      GOOS: js
+      GOARCH: wasm
+    cmds:
+      - go build -mod=readonly -o /dev/null . ./hist ./live ./cmd/dbn-go-wasm-bench/wasm ./internal/wasmtest/...
+      # The root package's own tests use Ginkgo, which does not compile for
+      # js/wasm, so the tests that run there live in internal/wasmtest.
+      - go vet -mod=readonly ./internal/wasmtest/... ./cmd/dbn-go-wasm-bench/wasm
+      - go test -mod=readonly -exec "$(go env GOROOT)/lib/wasm/go_js_wasm_exec" ./internal/wasmtest
+
+  wasm-size:
+    desc: 'Report what reading DBN adds to a WebAssembly binary, raw and gzipped'
+    cmds:
+      - ./tests/wasm_size.sh {{.CLI_ARGS}}
+
+  build-wasm-bench:
+    desc: 'Build the browser decode benchmark: its server, and its page files in bin/wasm-bench'
+    cmds:
+      - mkdir -p bin/wasm-bench
+      - GOOS=js GOARCH=wasm go build -o bin/wasm-bench/bench.wasm ./cmd/dbn-go-wasm-bench/wasm
+      - cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" bin/wasm-bench/wasm_exec.js
+      - go build -o bin/dbn-go-wasm-bench ./cmd/dbn-go-wasm-bench
+
+  wasm-bench:
+    desc: 'Serve the browser decode benchmark; flags go after --, such as: task wasm-bench -- --chrome'
+    deps: [build-wasm-bench]
+    cmds:
+      - ./bin/dbn-go-wasm-bench {{.CLI_ARGS}}
+
   staticcheck:
     desc: 'Run staticcheck'
     cmds:
@@ -159,7 +191,7 @@ tasks:
     # A subprocess carries this environment into every child task. Task's
     # direct task references do not inherit their parent's task-level env.
     cmds:
-      - task fmt-check go-tidy-check go-verify test-race vet cross-windows staticcheck vulncheck
+      - task fmt-check go-tidy-check go-verify test-race vet cross-windows cross-wasm staticcheck vulncheck
       # A preceding workspace build may have the same sources and version.
       - task --force build
       - task test-mcp docs-check test-dbn-go-live-server

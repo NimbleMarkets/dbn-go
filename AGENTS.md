@@ -26,10 +26,12 @@ Key capabilities:
 │   ├── dbn-go-live-server/ # Local Live gateway replaying DBN files
 │   ├── dbn-go-mcp/         # MCP (Model Context Protocol) server
 │   ├── dbn-go-slurp-docs/  # Databento docs scraper
-│   └── dbn-go-tui/         # Terminal UI for Databento account
+│   ├── dbn-go-tui/         # Terminal UI for Databento account
+│   └── dbn-go-wasm-bench/  # Dev-only: browser decode benchmark (not released)
 ├── internal/               # Internal packages
 │   ├── file/               # File processing (JSON writer, Parquet, split)
-│   └── tui/                # TUI components
+│   ├── tui/                # TUI components
+│   └── wasmtest/           # Tests that also run under js/wasm (plain testing, no Ginkgo)
 ├── tests/                  # Test data and shell scripts
 └── tests/data/             # Sample DBN files
 ```
@@ -64,6 +66,10 @@ Running tests without API calls:
 ```bash
 go test && go test ./live
 ```
+
+### WebAssembly
+
+The root package, `hist`, and `live` must keep compiling for `GOOS=js GOARCH=wasm`; `task cross-wasm` (part of `task ci`) checks that and runs `internal/wasmtest` under Node. Ginkgo does not compile for js/wasm, so a test that must run there uses the standard `testing` package and lives in `internal/wasmtest`. The root package must not import networking, HTTP, terminal, Arrow, Parquet, or CLI packages (`imports_test.go`).
 
 ## Code Style
 
@@ -120,6 +126,12 @@ records, metadata, err := dbn.ReadDBNToSlice[dbn.OhlcvMsg](reader)
 ```go
 file, closer, err := dbn.MakeCompressedReader("file.dbn.zstd", false)
 defer closer.Close()
+```
+
+From an `io.Reader` rather than a file name (zstd is detected by its magic number; no file system, no goroutines):
+```go
+reader := dbn.MakeCompressedReaderFrom(bytes.NewReader(data))
+defer reader.Close()
 ```
 
 ## MCP Server (`cmd/dbn-go-mcp`)

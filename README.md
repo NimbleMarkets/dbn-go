@@ -95,6 +95,26 @@ if err := dbnScanner.Error(); err != nil && err != io.EOF {
 }
 ```
 
+### Reading from memory, and in the browser
+
+[`dbn.MakeCompressedReader`](https://pkg.go.dev/github.com/NimbleMarkets/dbn-go#MakeCompressedReader) opens a file by name. When the bytes are already somewhere else, such as an embedded file, an HTTP body, or a file a web page fetched, wrap any `io.Reader` with [`dbn.MakeCompressedReaderFrom`](https://pkg.go.dev/github.com/NimbleMarkets/dbn-go#MakeCompressedReaderFrom).  It decompresses when the stream starts with a zstd magic number and passes plain DBN through, so it needs no file name and no file system:
+
+```go
+reader := dbn.MakeCompressedReaderFrom(bytes.NewReader(data)) // zstd or plain
+defer reader.Close()
+dbnScanner := dbn.NewDbnScanner(reader)
+```
+
+The root package compiles for `GOOS=js GOARCH=wasm` and pulls in no networking, HTTP, terminal, Arrow, or Parquet code; a test holds that.  Decompression runs inside the caller's `Read` and starts no goroutines, which suits a browser's single thread.
+
+What it costs, measured with Go 1.27 on an Apple M5 Max (`task wasm-size`, `task wasm-bench -- --chrome`):
+
+ * **Size:** a program that reads and decodes DBN is 4.1 MB of WebAssembly, 1.1 MB gzipped.  That is 1.5 MB (0.4 MB gzipped) more than a program that only prints.
+ * **Speed:** headless Chrome decodes zstd-compressed MBO at about 250 MB of DBN per second, 4.4 million records per second.  The same code runs natively at about 1,400 MB per second.
+ * **Memory:** each open zstd stream holds its window, about 9 MB for a file compressed at the highest level.  A stream declares its own window and the decoder allocates it up front, so a few bytes of damaged or hostile input can ask for a lot: the reader refuses more than 128 MB, and [`dbn.WithZstdMaxWindow`](https://pkg.go.dev/github.com/NimbleMarkets/dbn-go#WithZstdMaxWindow) lowers that to what your own files use.
+
+[`dbn-go-wasm-bench`](./cmd/dbn-go-wasm-bench/README.md) runs the measurement in any browser, including on a phone.
+
 
 ## Reading JSON Files
 
