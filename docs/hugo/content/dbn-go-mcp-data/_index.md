@@ -34,9 +34,14 @@ The MCP server supports two transport modes:
   -l, --log-file string     Log file destination (or MCP_LOG_FILE envvar). Default is stderr
   -j, --log-json            Log in JSON (default is plaintext)
   -c, --max-cost float      Max cost, in dollars, for a query (<=0 is unlimited) (default 1)
+      --max-session-cost float   Max total cost, in dollars, of all queries while this server runs (<=0 is unlimited) (default 10)
+      --max-query-bytes int      Max billable (uncompressed) size, in bytes, for a query (<=0 is unlimited) (default 1073741824)
       --cache-dir string    Directory for cached data files (default "~/.dbn-go/cache/")
+      --read-only           Disable fetch_range tool (no billing possible)
   -p, --hostport string     host:port to listen to SSE connections (default "127.0.0.1:8889")
       --sse                 Use SSE Transport (default is STDIO transport)
+      --sse-allow-origin strings   Browser origin allowed to use the SSE transport, e.g. http://localhost:6274 (repeatable; default none)
+      --sse-token-file string      File holding a bearer token SSE clients must present (or set 'DBN_GO_MCP_SSE_TOKEN' envvar)
   -v, --verbose             Verbose logging
 ```
 
@@ -164,7 +169,9 @@ Returns the estimated cost in USD, billable data size in bytes, and record count
 
 #### fetch_range
 
-Fetches market data from Databento and caches it locally as Parquet. Returns metadata about the cached file (view name, record count, size). Use `query_cache` to query the data with SQL. **This incurs Databento billing.** The server enforces a per-query budget limit (default $1.00, configurable via `--max-cost`). For large queries, prefer compact schemas like `ohlcv-1d` or `ohlcv-1h`.
+Fetches market data from Databento and caches it locally as Parquet. Returns metadata about the cached file (view name, record count, size). Use `query_cache` to query the data with SQL. **This incurs Databento billing.** The server checks each query against its [spending limits](#spending-limits) before downloading anything. For large queries, prefer compact schemas like `ohlcv-1d` or `ohlcv-1h`.
+
+A query that is already cached is answered from the cache and is not billed. Pass `force` to fetch it again.
 
 Supported schemas: `ohlcv-1s`, `ohlcv-1m`, `ohlcv-1h`, `ohlcv-1d`, `trades`, `mbp-1`, `mbp-10`, `tbbo`, `cmbp-1`, `bbo-1s`, `bbo-1m`, `imbalance`, `statistics`, `status`.
 
@@ -178,6 +185,7 @@ Supported schemas: `ohlcv-1s`, `ohlcv-1m`, `ohlcv-1h`, `ohlcv-1d`, `trades`, `mb
 | `stype_out` | string | No | Output symbology type (default: `instrument_id`) |
 | `start` | string | Yes | Start of range (ISO 8601) |
 | `end` | string | Yes | End of range, exclusive (ISO 8601) |
+| `force` | boolean | No | Fetch again even if the data is cached (default: `false`). Also replaces a cached file whose manifest is missing. A forced fetch is billed again. |
 
 ---
 
@@ -189,18 +197,31 @@ These tools provide access to the local DuckDB cache.
 
 #### query_cache
 
-Query cached market data using SQL. Returns results as CSV. Data previously fetched via `fetch_range` is stored locally and can be queried without additional billing.
+Query cached market data using SQL. Data previously fetched via `fetch_range` is stored locally and can be queried without additional billing. See [Views and SQL](#views-and-sql) for the view names and the statements that are accepted.
 
 **Parameters:**
 | Name | Type | Required | Description |
 |------|------|----------|-------------|
 | `sql` | string | Yes | SQL query to execute against cached data |
+| `format` | string | No | Output format: `csv` (default), `markdown`, `json_rows`, or `json_columnar` |
+| `max_rows` | number | No | Maximum number of rows to return (default 10,000, at most 100,000) |
+
+---
+
+#### describe_cache
+
+Lists the cached views with their alias and exact column names and DuckDB types. Call it before writing a query.
+
+**Parameters:**
+| Name | Type | Required | Description |
+|------|------|----------|-------------|
+| `view` | string | No | One view to describe, by raw name (`XNAS.ITCH/trades`) or alias (`xnas_itch_trades`). Omit to describe all views. |
 
 ---
 
 #### list_cache
 
-Lists all cached datasets with their schema, symbols, date ranges, and size.
+Lists all cached datasets with their view names, aliases, file manifests, and sizes.
 
 *No parameters.*
 
@@ -218,6 +239,23 @@ Removes cached data. Optionally filter by dataset and/or schema. With no paramet
 
 ---
 
+## Views and SQL
+
+Each cached `{dataset}/{schema}` is exposed as two DuckDB views:
+
+| View | Example | Timestamps | Notes |
+|------|---------|------------|-------|
+| Raw | `"XNAS.ITCH/trades"` | `TIMESTAMPTZ_NS` (nanosecond) | Reads the Parquet files directly. The name contains `.` and `/`, so it must be double-quoted. Most DuckDB date functions (`date_trunc`, `extract`, `time_bucket`) reject `TIMESTAMPTZ_NS` without a `::TIMESTAMPTZ` cast. |
+| Alias | `xnas_itch_trades` | `TIMESTAMPTZ` (microsecond) | A plain identifier over the raw view with timestamp columns cast, so date functions work directly. Prefer this one unless nanosecond precision matters. |
+
+Timestamps are rendered in UTC. A US equities session, 04:00 to 20:00 New York time, spans 08:00 to 00:00 UTC, so a UTC calendar day splits the session; group or filter by `(ts_event AT TIME ZONE 'America/New_York')::DATE` for trading-day questions.
+
+Prices are doubles (for example `3720.25`). Databento's undefined sentinels are `NULL`: an undefined price (one-sided book, no last trade) and an undefined timestamp (`ts_event` of a `bbo-1m` interval with no trade) are both `NULL`, so aggregates ignore them.
+
+`query_cache` accepts a single read-only SELECT-style statement: `SELECT`, `WITH ... SELECT`, FROM-first (`FROM v SELECT ...`), `VALUES`, `DESCRIBE`, `SUMMARIZE`, and `SHOW TABLES`. It rejects DDL/DML, `PRAGMA`/`SET`, `EXPLAIN`, `PIVOT`, multiple statements, and any file access. A rejection says which category it falls in (forbidden statement, blocked file access, or a binding error such as an unknown column), so the next attempt can be corrected.
+
+Results are capped at 100,000 rows (default 10,000, adjustable with `max_rows`) and 10 MB of text. When a result is cut short, a second content block says whether the row cap or the size cap applied. One `query_cache` call runs at a time; a call that waits more than 5 seconds for another returns a "still running, retry shortly" error.
+
 ## Recommended Workflow
 
 The recommended workflow for an LLM is:
@@ -228,7 +266,28 @@ The recommended workflow for an LLM is:
 4. `get_dataset_range` / `get_dataset_condition` — verify data availability
 5. `get_cost` — estimate the cost of your query
 6. `fetch_range` — fetch and cache the data locally as Parquet
-7. `query_cache` — query the cached data with SQL (returns CSV)
+7. `describe_cache` — see the exact column names and types of the cached views
+8. `query_cache` — query the cached data with SQL
+
+## Spending Limits
+
+`fetch_range` is checked against three limits before any data is downloaded:
+
+- `--max-cost` (default $1): the estimated cost of one query.
+- `--max-session-cost` (default $10): the total estimated cost of all queries since the server started. Restart the server to reset it.
+- `--max-query-bytes` (default 1 GiB): the billable (uncompressed) size of one query. This also bounds queries that cost nothing on a flat-rate plan.
+
+A query's estimated cost counts against the session total once it is admitted, even if the download then fails. Set a limit to `0` to disable it.
+
+Use `--read-only` to disable `fetch_range` entirely. The server then exposes only the discovery and cache tools, so no Databento billing can be incurred.
+
+## How Caching Works
+
+Data fetched via `fetch_range` is stored under `~/.dbn-go/cache/{dataset}/{schema}/`. Each cache entry is three files with the same base name: the `.parquet` file that DuckDB reads, a `.json` manifest recording the query and its cost, and the `.dbn.zst` data as downloaded from Databento. When a newer `dbn-go-mcp-data` writes Parquet differently, it rebuilds stale entries from the retained DBN at startup instead of fetching, and billing, again.
+
+Entries cached by v0.11.0 and earlier have no retained DBN and are used as they are. A cached file with no usable manifest cannot be matched to a query, so `fetch_range` reports it as unverified and asks for `force=true`. The forced fetch does not overwrite or delete that file: it is renamed to end in `.parquet.unverified`, which keeps it on disk but out of the views. `clear_cache` removes these files with the rest of the directory.
+
+If the files of one `{dataset}/{schema}` directory cannot be read (a corrupt `.parquet` file, for example), that directory's views are left out and the reason is reported as `view_error` by `list_cache` and `error` by `describe_cache`. The other views are unaffected.
 
 ## Installation
 
@@ -315,6 +374,20 @@ For networked deployments, run the MCP server over HTTP with Server-Sent Events:
 dbn-go-mcp-data --sse                                  # localhost only (default 127.0.0.1:8889)
 dbn-go-mcp-data --sse --hostport 0.0.0.0:8889          # listen on all interfaces
 ```
+
+The SSE endpoint refuses requests made by web pages, so a site you visit cannot drive the server. A browser-based client must be allowed by its origin:
+
+```bash
+dbn-go-mcp-data --sse --sse-allow-origin http://localhost:6274
+```
+
+When listening beyond localhost, require a bearer token. Clients send it as `Authorization: Bearer <token>`:
+
+```bash
+dbn-go-mcp-data --sse --hostport 0.0.0.0:8889 --sse-token-file /path/to/sse_token.txt
+```
+
+The token can also be set with the `DBN_GO_MCP_SSE_TOKEN` environment variable. SSE is plain HTTP; put it behind TLS if it leaves the machine.
 
 ## See Also
 

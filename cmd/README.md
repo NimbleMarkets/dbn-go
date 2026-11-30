@@ -352,7 +352,7 @@ It has four main pages.  See the bottom of each page for key bindings.
 | **Datasets** | List datasets, their schemas, and costs |
 | **Publishers** | List publishers and their datasets |
 
-Currently, downloads are placed in the current working directory.
+Downloads are saved to `<job ID>/<file name>` under the current working directory.
 
 Here are some screenshots of each TUI page:
 
