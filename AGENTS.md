@@ -71,6 +71,8 @@ go test && go test ./live
 
 The root package, `hist`, and `live` must keep compiling for `GOOS=js GOARCH=wasm`; `task cross-wasm` (part of `task ci`) checks that and runs `internal/wasmtest` under Node. Ginkgo does not compile for js/wasm, so a test that must run there uses the standard `testing` package and lives in `internal/wasmtest`. The root package must not import networking, HTTP, terminal, Arrow, Parquet, or CLI packages (`imports_test.go`).
 
+The same tests pass under TinyGo (`task test-tinygo`, not part of `task ci` because CI has no TinyGo). To keep that true, tests in `internal/wasmtest` read their sample files from an embedded `testdata` directory, never from disk, and benchmarks live in a file tagged `!tinygo`, since TinyGo's `testing.B` has no `Loop` or `Elapsed`.
+
 ## Code Style
 
 ### File Header

@@ -20,6 +20,42 @@ result from Mozilla/5.0 (...) HeadlessChrome/158.0.0.0 Safari/537.36
 
 `task wasm-bench` builds the server (`bin/dbn-go-wasm-bench`) and the page's files (`bin/wasm-bench/bench.wasm` and Go's `wasm_exec.js`), then runs the server with the flags after `--`. With `--chrome` it starts a headless Chrome on the page, waits for one result, and exits; the exit code is non-zero if the page reported an error. Pass a path (`--chrome=/path/to/chrome`) if it does not find one.
 
+## Run it with TinyGo
+
+The decoder also builds with [TinyGo](https://tinygo.org), which makes a much smaller binary:
+
+```
+$ task wasm-bench-tinygo -- --chrome
+...
+  best    0.371 s of 5 runs (median 0.377 s)
+  speed   302.1 MB/s of DBN, 5395198 records/s
+  memory  100.7 MB after the first run, 100.7 MB after the last; the binary is 0.6 MB
+```
+
+That builds into `bin/wasm-bench-tinygo` and runs the same server with `--wasm-dir` pointing there, so every flag below works the same way. On one machine, on the same input, in headless Chrome 158:
+
+| | Go 1.27 | TinyGo 0.44 `-opt=2` | TinyGo 0.44 `-opt=z` |
+| --- | --- | --- | --- |
+| Binary | 3.98 MB | 0.63 MB | 0.46 MB |
+| Binary, gzipped | 1.11 MB | 0.22 MB | 0.17 MB |
+| Decode speed | 244 MB/s | 302 MB/s | 253 MB/s |
+| Records per second | 4.4 million | 5.4 million | 4.5 million |
+| Memory, 40 MB input, first run | 54 MB | 101 MB | 101 MB |
+| Memory, 40 MB input, fifth run | 91 MB | 101 MB | 101 MB |
+| Memory, 10 MB input, first run | 24 MB | 25 MB | |
+| Memory, 10 MB input, fifth run | 51 MB | 25 MB | |
+
+TinyGo's memory does not grow from run to run: it collects the previous run's garbage before it asks for more. It grows its heap in larger steps, though, so holding one 40 MB file costs it more than it costs Go.
+
+Which build decodes faster depends on the browser. In Safari 27 on the same machine the order is the other way round:
+
+| | Go 1.27 | TinyGo 0.44 `-opt=2` |
+| --- | --- | --- |
+| Headless Chrome 158 | 244 MB/s | 302 MB/s |
+| Safari 27 | 330 MB/s | 186 MB/s |
+
+So measure in the browser you ship to.
+
 ## What it measures
 
 By default the input is a synthetic stream of MBO records (`--records`, 2,000,000 by default), compressed with zstd. It describes no real market, and it compresses less well than real order data, so treat its megabytes per second as a floor for the decompression half. To measure a real file, pass `--file`. The file is read into memory and served as it is, plain or zstd.
@@ -84,10 +120,10 @@ Anyone who can reach the port can download the input. Market data is usually lic
 
 The page loads over plain `http://` too, and in Safari the numbers it then gives are wrong. Safari runs WebAssembly many times slower on a page that is not a secure context, which is any page served over plain HTTP from an address other than localhost. Measured in Safari on one Mac, same input, same binary:
 
-| Address | Decode |
-| --- | --- |
-| `http://127.0.0.1` or `https://` | 0.35 s |
-| `http://` to the machine's LAN address | 10.7 s |
+| Address | Go build | TinyGo build |
+| --- | --- | --- |
+| `http://127.0.0.1` or `https://` | 0.35 s | 0.60 s |
+| `http://` to the machine's LAN address | 10.7 s | 9.0 s |
 
 An iPhone shows the same gap. Chrome does not. The page says so when it is not a secure context, and the server's summary carries a warning.
 

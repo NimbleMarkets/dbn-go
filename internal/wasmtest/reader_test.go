@@ -4,9 +4,9 @@ package wasmtest_test
 
 import (
 	"bytes"
+	"embed"
 	"errors"
 	"io"
-	"os"
 	"runtime"
 	"testing"
 	"testing/iotest"
@@ -15,10 +15,17 @@ import (
 	"github.com/klauspost/compress/zstd"
 )
 
+//go:embed testdata
+var samples embed.FS
+
 // sample reads one of the public sample files into memory.
+//
+// The files are copies of a few in tests/data, embedded here so the tests need
+// no file system: a browser has none, and TinyGo's WebAssembly target cannot
+// open a file.
 func sample(t testing.TB, name string) []byte {
 	t.Helper()
-	data, err := os.ReadFile("../../tests/data/" + name)
+	data, err := samples.ReadFile("testdata/" + name)
 	if err != nil {
 		t.Fatalf("reading sample: %v", err)
 	}

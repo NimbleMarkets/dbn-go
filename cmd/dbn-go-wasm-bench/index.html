@@ -107,7 +107,9 @@ const paint = () => new Promise((resolve) => requestAnimationFrame(() => setTime
     go.run(instance); // returns once the Go program is waiting to be called
     if (typeof dbnBench === 'undefined') throw new Error('the WebAssembly program did not start');
     // WebAssembly memory only grows, so its size after a run is the peak so far.
-    const memoryBytes = () => instance.exports.mem.buffer.byteLength;
+    // The Go compiler exports it as "mem" and TinyGo as "memory".
+    const wasmMemory = instance.exports.mem || instance.exports.memory;
+    const memoryBytes = () => wasmMemory.buffer.byteLength;
     result.wasmBytes = wasmBytes.byteLength;
     result.goVersion = dbnBench.goVersion;
     result.wasmMemoryAtStartBytes = memoryBytes();

@@ -66,7 +66,7 @@ tasks:
     desc: 'Clean all'
     cmds:
       - rm -f bin/dbn-go-file bin/dbn-go-hist bin/dbn-go-live bin/dbn-go-live-server bin/dbn-go-mcp-meta bin/dbn-go-mcp-data bin/dbn-go-tui bin/dbn-go-slurp-docs
-      - rm -rf bin/dbn-go-wasm-bench bin/wasm-bench
+      - rm -rf bin/dbn-go-wasm-bench bin/wasm-bench bin/wasm-bench-tinygo
 
   docker-build:
     desc: 'Docker build'
@@ -169,6 +169,26 @@ tasks:
     deps: [build-wasm-bench]
     cmds:
       - ./bin/dbn-go-wasm-bench {{.CLI_ARGS}}
+
+  build-wasm-bench-tinygo:
+    desc: 'Build the browser decode benchmark with TinyGo: its page files in bin/wasm-bench-tinygo'
+    cmds:
+      - mkdir -p bin/wasm-bench-tinygo
+      - tinygo build -target wasm -opt=2 -no-debug -o bin/wasm-bench-tinygo/bench.wasm ./cmd/dbn-go-wasm-bench/wasm
+      # TinyGo has its own JavaScript glue. Go's does not load a TinyGo binary.
+      - cp "$(tinygo env TINYGOROOT)/targets/wasm_exec.js" bin/wasm-bench-tinygo/wasm_exec.js
+      - go build -o bin/dbn-go-wasm-bench ./cmd/dbn-go-wasm-bench
+
+  wasm-bench-tinygo:
+    desc: 'Serve the browser decode benchmark built with TinyGo; flags go after --'
+    deps: [build-wasm-bench-tinygo]
+    cmds:
+      - ./bin/dbn-go-wasm-bench --wasm-dir bin/wasm-bench-tinygo {{.CLI_ARGS}}
+
+  test-tinygo:
+    desc: 'Run the WebAssembly tests under TinyGo, with Node (needs tinygo; not part of task ci)'
+    cmds:
+      - tinygo test -target wasm ./internal/wasmtest
 
   staticcheck:
     desc: 'Run staticcheck'
