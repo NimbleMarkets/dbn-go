@@ -6,8 +6,10 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -83,8 +85,8 @@ func TestForcedFetchReplacesUnverifiedEntry(t *testing.T) {
 	if info, err := s.lookupCacheEntry(path, want, false); err != nil || info == nil {
 		t.Fatalf("entry not verified after replacement: %v, %v", info, err)
 	}
-	if n := s.countParquetRecords(path); n != 2 {
-		t.Errorf("replaced entry has %d rows, want 2", n)
+	if n, err := s.countParquetRecords(path); err != nil || n != 2 {
+		t.Errorf("replaced entry has %d rows (err %v), want 2", n, err)
 	}
 }
 
@@ -105,7 +107,7 @@ func TestFailedForcedReplacementLeavesEntryUnverified(t *testing.T) {
 	failure := errors.New("rename failed")
 	rename := renameCacheFile
 	renameCacheFile = func(root *os.Root, from, to string) error {
-		if strings.HasSuffix(to, ".parquet") {
+		if strings.Contains(from, ".cache-") && strings.HasSuffix(to, ".parquet") {
 			return failure
 		}
 		return rename(root, from, to)
@@ -188,6 +190,330 @@ func TestUnreadableFileBesideHealthyFileIsReported(t *testing.T) {
 	}
 	if res, err := s.queryDuckDB(`SELECT count(*) AS n FROM xnas_itch_ohlcv_1s`, queryDuckDBOptions{}); err != nil || res != "n\n2\n" {
 		t.Errorf("healthy view: %q, %v", res, err)
+	}
+}
+
+// legacyOhlcvEntry writes a two-row v0.11.0 Parquet file for want at its
+// unencoded file name, with no manifest, and returns that path.
+func legacyOhlcvEntry(t *testing.T, s *Server, want CacheManifest) (legacy string) {
+	t.Helper()
+	legacy = filepath.Join(s.cacheDir, "GLBX.MDP3", "ohlcv-1s", want.filename(true))
+	if legacy == glbxOhlcvPath(s, want) {
+		t.Fatal("expected distinct legacy and encoded names")
+	}
+	if err := os.MkdirAll(filepath.Dir(legacy), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := file.WriteDbnFileAsParquet(testOhlcvDbnZst, true, legacy); err != nil {
+		t.Fatal(err)
+	}
+	return legacy
+}
+
+// glbxOhlcvPath is the current, encoded cache path for want. InitCache
+// resolves the cache directory, so it is computed when it is needed.
+func glbxOhlcvPath(s *Server, want CacheManifest) string {
+	return filepath.Join(s.cacheDir, "GLBX.MDP3", "ohlcv-1s", want.filename(false))
+}
+
+const countGlbxOhlcv = `SELECT count(*) AS n FROM glbx_mdp3_ohlcv_1s`
+
+// wantSetAside checks that the unverified file at legacy was moved out of the
+// view with its contents intact, not deleted.
+func wantSetAside(t *testing.T, legacy string, contents []byte) {
+	t.Helper()
+	if _, err := os.Stat(legacy); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the unverified file is still at %s (stat err %v)", filepath.Base(legacy), err)
+	}
+	if got, err := os.ReadFile(legacy + unverifiedSuffix); err != nil || !bytes.Equal(got, contents) {
+		t.Errorf("the unverified file was not kept intact at %s%s: %v", filepath.Base(legacy), unverifiedSuffix, err)
+	}
+}
+
+// A forced fetch over a v0.11.0 file with no manifest must leave one copy in
+// the view, and the next ordinary request must hit it. The old file's name
+// does not prove which query wrote it, so it is set aside, not deleted.
+func TestForcedFetchSetsAsideUnverifiedLegacyFile(t *testing.T) {
+	for _, tc := range []struct {
+		name, symbol, start string
+	}{
+		{"symbol with a colon", "ES:BF", "2020-12-28"},
+		{"symbol ending in a period", "ABC.", "2020-12-28"},
+		// "ES%3ABF" is also the current name for the symbol ES:BF.
+		{"name that is another query's encoding", "ES%3ABF", "2020-12-28"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := testServer(t)
+			want := CacheManifest{Symbols: []string{tc.symbol}, StypeIn: "raw_symbol", StypeOut: "instrument_id", Start: tc.start, End: "2020-12-29"}
+			legacy := legacyOhlcvEntry(t, s, want)
+			contents, err := os.ReadFile(legacy)
+			if err != nil {
+				t.Fatal(err)
+			}
+			initTestCache(t, s)
+			path := glbxOhlcvPath(s, want)
+
+			stored := want
+			if err := s.storeFetchLocked(testOhlcvDbnZst, path, &stored, true); err != nil {
+				t.Fatalf("storing the forced fetch: %v", err)
+			}
+
+			wantSetAside(t, legacy, contents)
+			if res, err := s.queryDuckDB(countGlbxOhlcv, queryDuckDBOptions{}); err != nil || res != "n\n2\n" {
+				t.Errorf("view after the forced fetch: %q, %v; want 2 rows", res, err)
+			}
+			if info, err := s.lookupCacheEntry(path, want, false); err != nil || info == nil {
+				t.Errorf("next ordinary lookup: info=%v, err=%v; want a hit", info, err)
+			}
+		})
+	}
+}
+
+// Two accepted start times almost four hours apart get the same file name, so
+// a file with no manifest may hold either range. A forced fetch of one range
+// must not destroy what may be the other range's only copy.
+func TestForcedFetchSetsAsideUnverifiedFileAtRequestedName(t *testing.T) {
+	s := testServerWithDB(t)
+	narrow := CacheManifest{Symbols: []string{"AAPL"}, StypeIn: "raw_symbol", StypeOut: "instrument_id", Start: "2020-12-28T12:00:00.1230400", End: "2020-12-29"}
+	broad := narrow
+	broad.Start = "2020-12-28T12:00:00.123-04:00"
+	if narrow.sameQuery(broad) || narrow.filename(false) != broad.filename(false) {
+		t.Fatalf("want two different ranges with one file name, got %q and %q", narrow.filename(false), broad.filename(false))
+	}
+
+	path := filepath.Join(s.cacheDir, "GLBX.MDP3", "ohlcv-1s", narrow.filename(false))
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		t.Fatal(err)
+	}
+	// The broader range's v0.11.0 file, whose manifest is missing.
+	if err := file.WriteDbnFileAsParquet(testOhlcvDbnZst, true, path); err != nil {
+		t.Fatal(err)
+	}
+	contents, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	stored := narrow
+	if err := s.storeFetchLocked(testOhlcvDbnZst, path, &stored, true); err != nil {
+		t.Fatalf("storing the forced fetch: %v", err)
+	}
+
+	if got, err := os.ReadFile(path + unverifiedSuffix); err != nil || !bytes.Equal(got, contents) {
+		t.Errorf("the unverified file was not kept intact at %s%s: %v", filepath.Base(path), unverifiedSuffix, err)
+	}
+	if info, err := s.lookupCacheEntry(path, narrow, false); err != nil || info == nil {
+		t.Errorf("lookup of the fetched range: info=%v, err=%v; want a hit", info, err)
+	}
+	if res, err := s.queryDuckDB(countGlbxOhlcv, queryDuckDBOptions{}); err != nil || res != "n\n2\n" {
+		t.Errorf("view after the forced fetch: %q, %v; want 2 rows", res, err)
+	}
+}
+
+// A cache that an earlier forced fetch left with both copies recovers on the
+// next request: the verified entry is a hit and the legacy copy is set aside.
+func TestLookupSetsAsideLegacyFileBesideVerifiedEntry(t *testing.T) {
+	s := testServer(t)
+	want := CacheManifest{Symbols: []string{"ES:BF"}, StypeIn: "raw_symbol", StypeOut: "instrument_id", Start: "2020-12-28", End: "2020-12-29"}
+	legacy := legacyOhlcvEntry(t, s, want)
+	contents, err := os.ReadFile(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.writeCacheParquet(testOhlcvDbnZst, true, glbxOhlcvPath(s, want), &want); err != nil {
+		t.Fatal(err)
+	}
+	initTestCache(t, s)
+	path := glbxOhlcvPath(s, want)
+	// With both copies in place the view would count every row twice, so it
+	// is not offered at all.
+	if reason := s.viewError("GLBX.MDP3/ohlcv-1s"); !strings.Contains(reason, filepath.Base(legacy)) {
+		t.Errorf("view error at startup = %q, want it to name the unverified copy", reason)
+	}
+
+	if info, err := s.lookupCacheEntry(path, want, false); err != nil || info == nil {
+		t.Fatalf("lookup: info=%v, err=%v; want a hit", info, err)
+	}
+	wantSetAside(t, legacy, contents)
+	if res, err := s.queryDuckDB(countGlbxOhlcv, queryDuckDBOptions{}); err != nil || res != "n\n2\n" {
+		t.Errorf("view after the lookup: %q, %v; want 2 rows", res, err)
+	}
+}
+
+// Files set aside as unverified are not left behind when the cache is cleared.
+func TestClearCacheRemovesSetAsideFiles(t *testing.T) {
+	s := testServer(t)
+	dir := filepath.Join(s.cacheDir, "GLBX.MDP3", "ohlcv-1s")
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	// Only the names that setAsideUnverified generates are the cache's own.
+	// setAsideUnverified adds no number first, then -2 up to -1000.
+	ours := []string{
+		"a.parquet",
+		"b.parquet" + unverifiedSuffix,
+		"c.parquet" + unverifiedSuffix + "-2",
+		"d.parquet" + unverifiedSuffix + "-17",
+		"e.parquet" + unverifiedSuffix + "-1000",
+		// A symbol can itself contain the suffix; the last one counts.
+		"SYM.parquet.unverified__raw_symbol.parquet" + unverifiedSuffix,
+	}
+	foreign := []string{
+		"orders.parquet.unverified.backup",
+		"notes.parquet.unverified.txt",
+		"f.parquet.unverified-",
+		"g.parquet.unverified-2x",
+		"h.parquet.unverified-old",
+		"i.parquet.unverified-0",
+		"j.parquet.unverified-1",
+		"k.parquet.unverified-01",
+		"l.parquet.unverified-02",
+		"m.parquet.unverified-1001",
+		"n.parquet.unverified-+2",
+	}
+	for _, name := range slices.Concat(ours, foreign) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	removeCacheFiles(dir, s.cacheDir)
+
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var left []string
+	for _, e := range entries {
+		left = append(left, e.Name())
+	}
+	slices.Sort(left)
+	slices.Sort(foreign)
+	if !slices.Equal(left, foreign) {
+		t.Errorf("after clearing, the directory holds %q; want only the files the cache did not create, %q", left, foreign)
+	}
+}
+
+// truncatedNameQuery returns a 28-symbol query whose file name is truncated so
+// that the current name holds no "%" escape and still differs from the
+// v0.11.0 name: the symbol with the escaped character is the last one that
+// fits unescaped and the first one that does not fit escaped.
+func truncatedNameQuery(t *testing.T) CacheManifest {
+	t.Helper()
+	for special := 1; special < 28; special++ {
+		for pad := 0; pad < 12; pad++ {
+			q := CacheManifest{StypeIn: "raw_symbol", StypeOut: "instrument_id", Start: "2020-12-28", End: "2020-12-29"}
+			for i := range 28 {
+				symbol := fmt.Sprintf("SYMBOL%02d", i)
+				if i == special {
+					symbol += ":" + strings.Repeat("X", pad)
+				}
+				q.Symbols = append(q.Symbols, symbol)
+			}
+			if current := q.filename(false); current != q.filename(true) && !strings.Contains(current, "%") {
+				return q
+			}
+		}
+	}
+	t.Fatal("found no query whose truncated name differs from its legacy name without an escape")
+	return CacheManifest{}
+}
+
+// A verified entry whose long name was truncated has no "%" in it, yet its
+// v0.11.0 name can differ. An unverified file at that name must still keep
+// the view unavailable.
+func TestUnsettledCopyBehindTruncatedNameFailsTheView(t *testing.T) {
+	s := testServer(t)
+	want := truncatedNameQuery(t)
+	legacy := legacyOhlcvEntry(t, s, want)
+	if err := s.writeCacheParquet(testOhlcvDbnZst, true, glbxOhlcvPath(s, want), &want); err != nil {
+		t.Fatal(err)
+	}
+	initTestCache(t, s)
+
+	if reason := s.viewError("GLBX.MDP3/ohlcv-1s"); !strings.Contains(reason, filepath.Base(legacy)) {
+		t.Errorf("view error = %q, want it to name the unverified copy", reason)
+	}
+	if res, err := s.queryDuckDB(countGlbxOhlcv, queryDuckDBOptions{}); err == nil {
+		t.Errorf("the view answered %q with both copies in place", res)
+	}
+}
+
+// If the unverified copy cannot be set aside, the view would count its rows
+// twice. The fetch must say so, and the view must stay unavailable until the
+// copy is out of the way.
+func TestFailedSetAsideFailsTheFetchAndTheView(t *testing.T) {
+	s := testServer(t)
+	want := CacheManifest{Symbols: []string{"ES:BF"}, StypeIn: "raw_symbol", StypeOut: "instrument_id", Start: "2020-12-28", End: "2020-12-29"}
+	legacy := legacyOhlcvEntry(t, s, want)
+	contents, err := os.ReadFile(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	initTestCache(t, s)
+	path := glbxOhlcvPath(s, want)
+
+	failure := errors.New("permission denied")
+	rename := renameCacheFile
+	renameCacheFile = func(root *os.Root, from, to string) error {
+		if strings.Contains(to, unverifiedSuffix) {
+			return failure
+		}
+		return rename(root, from, to)
+	}
+	t.Cleanup(func() { renameCacheFile = rename })
+
+	stored := want
+	stored.Cost = 1.25
+	if err := s.storeFetchLocked(testOhlcvDbnZst, path, &stored, true); !errors.Is(err, failure) {
+		t.Fatalf("storing the forced fetch: %v; want the set-aside failure", err)
+	}
+	// The data was fetched and paid for, so its manifest is complete even
+	// though the fetch reports the failure. The DBN checksum is what lets a
+	// later Parquet writer rebuild the entry without fetching again.
+	if m := readManifest(path); m == nil || m.RecordCount != 2 || m.Cost != 1.25 || m.DbnSHA256 == "" || m.ParquetWriterVersion != file.ParquetWriterVersion {
+		t.Errorf("manifest after the failed set-aside = %+v; want the record count, cost, DBN checksum, and writer version", m)
+	}
+	if reason := s.viewError("GLBX.MDP3/ohlcv-1s"); !strings.Contains(reason, filepath.Base(legacy)) {
+		t.Errorf("view error = %q, want it to name the unverified copy", reason)
+	}
+	if res, err := s.queryDuckDB(countGlbxOhlcv, queryDuckDBOptions{}); err == nil {
+		t.Errorf("the view answered %q with both copies in place", res)
+	}
+
+	// Once the copy can be moved, the next request settles the cache.
+	renameCacheFile = rename
+	if info, err := s.lookupCacheEntry(path, want, false); err != nil || info == nil {
+		t.Fatalf("lookup after the failure cleared: info=%v, err=%v; want a hit", info, err)
+	}
+	wantSetAside(t, legacy, contents)
+	if res, err := s.queryDuckDB(countGlbxOhlcv, queryDuckDBOptions{}); err != nil || res != "n\n2\n" {
+		t.Errorf("view after settling: %q, %v; want 2 rows", res, err)
+	}
+}
+
+// A cache hit on a file that cannot be read must not be reported as a
+// successful range with zero records.
+func TestCacheHitOnUnreadableFileIsAnError(t *testing.T) {
+	s := testServerWithDB(t)
+	want := CacheManifest{Symbols: []string{"AAPL"}, StypeIn: "raw_symbol", StypeOut: "instrument_id", Start: "2020-12-28", End: "2020-12-29"}
+	path := s.cacheParquetPath("XNAS.ITCH", "ohlcv-1s", "AAPL", want.StypeIn, want.StypeOut, want.Start, want.End)
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, nil, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeManifest(path, want); err != nil {
+		t.Fatal(err)
+	}
+	params := &mcp_meta.CommonParams{Dataset: "XNAS.ITCH", SchemaStr: "ohlcv-1s", Symbols: want.Symbols, StypeIn: dbn.SType_RawSymbol, StartStr: want.Start, EndStr: want.End}
+
+	text, hit, err := s.cachedFetchRangeResult(path, "XNAS.ITCH/ohlcv-1s", params, "AAPL", want, false)
+	if err == nil || hit {
+		t.Fatalf("lookup of an unreadable file: hit=%v, err=%v, text=%s; want an error", hit, err, text)
+	}
+	if !strings.Contains(err.Error(), "force=true") {
+		t.Errorf("error does not say how to recover: %v", err)
 	}
 }
 

@@ -99,6 +99,8 @@ Each cache entry is three files with the same base name: the `.parquet` file tha
 
 Entries cached by v0.11.0 and earlier have no retained DBN and are used as they are. Their `imbalance` files store `auction_time` as an unsigned integer; the views convert it to a timestamp when read. Use `fetch_range` with `force=true` to replace such an entry with a current one.
 
+A cached file with no usable manifest cannot be matched to a query, because different queries can share a file name. `fetch_range` reports it as unverified and asks for `force=true`. The forced fetch does not overwrite or delete that file: it is renamed to end in `.parquet.unverified`, which keeps it on disk but out of the views, so its rows are not counted beside the newly fetched ones. `clear_cache` removes these files with the rest of the directory. If such a file cannot be renamed, `fetch_range` returns an error and that directory's views are left out, with the reason in `view_error`, until it can be.
+
 If the files of one `{dataset}/{schema}` directory cannot be read (a corrupt `.parquet` file, for example), that directory's views are left out and the reason is reported as `view_error` by `list_cache` and `error` by `describe_cache`; the other views are unaffected.
 
 DuckDB is locked down so `query_cache` can only read files inside the cache directory: extensions and remote filesystems are disabled, file access is restricted via `allowed_directories`, the configuration is locked against changes from user SQL, and every statement is checked by the engine to be a single read-only SELECT-style statement before it runs. There is no host-side SQL keyword filter.

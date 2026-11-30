@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -86,18 +87,77 @@ func (s *Server) sharedFetch(key string, force bool, lookup func() (string, bool
 	}
 }
 
-func (s *Server) countParquetRecords(parquetPath string) int64 {
-	var recordCount int64
-	if s.box != nil {
-		out, err := s.box.Query(context.Background(), fmt.Sprintf(`SELECT count(*) AS n FROM read_parquet(%s)`, sqlLiteral(parquetPath)))
-		if err == nil {
-			lines := strings.Split(strings.TrimSpace(out), "\n")
-			if len(lines) >= 2 {
-				_, _ = fmt.Sscanf(strings.TrimSpace(lines[1]), "%d", &recordCount)
-			}
-		}
+// storeFetchLocked publishes the fetched zstd DBN file at dbnZstPath as the
+// cache entry for want at parquetPath, writes its completed manifest, then
+// rebuilds the views. It fills in the fields of want that describe the stored
+// files, including RecordCount; the caller sets Cost. The caller holds s.mu.
+func (s *Server) storeFetchLocked(dbnZstPath, parquetPath string, want *CacheManifest, force bool) error {
+	// Another request may have filled this path while the download ran.
+	prior, err := s.lookupCacheEntry(parquetPath, *want, force)
+	if err != nil {
+		return err
 	}
-	return recordCount
+	want.ParquetWriterVersion = file.ParquetWriterVersion
+	var newEntry *CacheManifest
+	if prior == nil {
+		newEntry = want
+	}
+	if err := s.writeCacheParquet(dbnZstPath, true, parquetPath, newEntry); err != nil {
+		return fmt.Errorf("failed to write parquet: %w", err)
+	}
+	// Keep the DBN that was paid for; the Parquet file can be rebuilt from
+	// it. The fetch has already succeeded, so a failure here is not fatal.
+	if want.DbnSHA256, err = s.writeCacheDbn(dbnZstPath, parquetPath); err != nil && s.Logger != nil {
+		s.Logger.Warn("failed to retain DBN for cache entry", "parquet", parquetPath, "error", err)
+	}
+
+	// Complete the manifest before anything below can fail: the data has been
+	// paid for, and the DBN checksum is what lets a later Parquet writer
+	// rebuild the entry without fetching it again.
+	recordCount, err := s.countParquetRecords(parquetPath)
+	if err != nil {
+		_ = s.refreshViews()
+		return fmt.Errorf("the fetched data was stored but cannot be read back: %w", err)
+	}
+	want.RecordCount = recordCount
+	if err := s.writeCacheManifest(parquetPath, *want); err != nil {
+		_ = s.refreshViews()
+		return fmt.Errorf("failed to write cache manifest: %w", err)
+	}
+
+	// The entry is now verified. Looking it up again sets aside an unverified
+	// file at its legacy name, which may be an older copy of the same data
+	// that the view would count as well.
+	_, settleErr := s.lookupCacheEntry(parquetPath, *want, false)
+	_ = s.refreshViews()
+	if settleErr != nil {
+		// The views leave this directory out while both files are in it (see
+		// scanRawViews), so say that the fetch did not end in a usable view.
+		return fmt.Errorf("the data was fetched and stored, but an unverified older file could not be moved out of its view, which is unavailable until it is: %w", settleErr)
+	}
+	return nil
+}
+
+// countParquetRecords returns the number of rows in the Parquet file, or an
+// error if DuckDB cannot read it. Without a cache database it returns zero.
+func (s *Server) countParquetRecords(parquetPath string) (int64, error) {
+	if s.box == nil {
+		return 0, nil
+	}
+	out, err := s.box.Query(context.Background(), fmt.Sprintf(`SELECT count(*) AS n FROM read_parquet(%s)`, sqlLiteral(parquetPath)))
+	if err != nil {
+		reason, _, _ := strings.Cut(strings.TrimSpace(err.Error()), "\n")
+		return 0, errors.New(reason)
+	}
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	var recordCount int64
+	if len(lines) < 2 {
+		return 0, fmt.Errorf("unexpected row count result %q", out)
+	}
+	if _, err := fmt.Sscanf(strings.TrimSpace(lines[1]), "%d", &recordCount); err != nil {
+		return 0, fmt.Errorf("unexpected row count result %q", out)
+	}
+	return recordCount, nil
 }
 
 func (s *Server) fetchRangeResultText(status, viewName, parquetPath string, fileSize, recordCount int64, cost float64,
@@ -141,7 +201,11 @@ func (s *Server) cachedFetchRangeResult(parquetPath, viewName string, p *mcp_met
 	if info == nil || force {
 		return "", false, nil
 	}
-	recordCount := s.countParquetRecords(parquetPath)
+	recordCount, err := s.countParquetRecords(parquetPath)
+	if err != nil {
+		// A damaged file must not look like a range that holds no records.
+		return "", false, fmt.Errorf("cached file %s cannot be read: %w; call fetch_range with force=true to fetch the data again (billed) and replace it", filepath.Base(parquetPath), err)
+	}
 	text, err := s.fetchRangeResultText("cache_hit", viewName, parquetPath, info.Size(), recordCount, 0.0, p, symbolsStr)
 	if err != nil {
 		return "", false, err
@@ -246,35 +310,15 @@ func (s *Server) fetchRangeHandler(ctx context.Context, request mcp.CallToolRequ
 
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		// Another request may have filled this path while the download ran.
-		prior, err := s.lookupCacheEntry(parquetPath, want, force)
-		if err != nil {
+		want.Cost = cost
+		if err := s.storeFetchLocked(tmpPath, parquetPath, &want, force); err != nil {
 			return "", err
 		}
-		want.ParquetWriterVersion = file.ParquetWriterVersion
-		var newEntry *CacheManifest
-		if prior == nil {
-			newEntry = &want
-		}
-		if err := s.writeCacheParquet(tmpPath, true, parquetPath, newEntry); err != nil {
-			return "", fmt.Errorf("failed to write parquet: %w", err)
-		}
-		// Keep the DBN that was paid for; the Parquet file can be rebuilt from
-		// it. The fetch has already succeeded, so a failure here is not fatal.
-		if want.DbnSHA256, err = s.writeCacheDbn(tmpPath, parquetPath); err != nil {
-			s.Logger.Warn("failed to retain DBN for cache entry", "parquet", parquetPath, "error", err)
-		}
-		s.refreshViewForSchema(p.Dataset, p.SchemaStr)
+		recordCount := want.RecordCount
 
 		var fileSize int64
 		if info, err := os.Stat(parquetPath); err == nil {
 			fileSize = info.Size()
-		}
-		recordCount := s.countParquetRecords(parquetPath)
-
-		want.RecordCount, want.Cost = recordCount, cost
-		if err := s.writeCacheManifest(parquetPath, want); err != nil {
-			return "", fmt.Errorf("failed to write cache manifest: %w", err)
 		}
 
 		text, err := s.fetchRangeResultText("cached", viewName, parquetPath, fileSize, recordCount, cost, p, symbolsStr)

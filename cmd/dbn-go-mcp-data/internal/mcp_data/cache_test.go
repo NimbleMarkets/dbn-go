@@ -735,8 +735,8 @@ func TestInitCache_ViewsReadParquetInsideCacheDir(t *testing.T) {
 	if result != "n\n2\n" {
 		t.Errorf("cached view count: got %q, want %q", result, "n\n2\n")
 	}
-	if n := s.countParquetRecords(parquetPath); n != 2 {
-		t.Errorf("countParquetRecords = %d, want 2", n)
+	if n, err := s.countParquetRecords(parquetPath); err != nil || n != 2 {
+		t.Errorf("countParquetRecords = %d, %v; want 2", n, err)
 	}
 }
 
@@ -1303,8 +1303,8 @@ func TestCacheParquetRefreshPreservesPreviousData(t *testing.T) {
 	if err := s.writeCacheParquet(src, false, path, &m); err != nil {
 		t.Fatal(err)
 	}
-	if rows := s.countParquetRecords(path); rows != 2 {
-		t.Fatalf("fresh write has %d rows, want 2", rows)
+	if rows, err := s.countParquetRecords(path); err != nil || rows != 2 {
+		t.Fatalf("fresh write has %d rows (err %v), want 2", rows, err)
 	}
 	before, err := os.ReadFile(path)
 	if err != nil {

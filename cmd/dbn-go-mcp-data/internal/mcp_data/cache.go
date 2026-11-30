@@ -17,6 +17,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -264,24 +265,86 @@ func (s *Server) writeCacheParquet(sourceFile string, forceZstdInput bool, parqu
 		replacing = true
 	}
 
+	setAside := "" // where the unverified file that was at the path now is
 	err = atomicCacheWrite(root, relParquet, 0666, func(w io.Writer) error {
 		if err := file.WriteDbnFileToParquetWriter(sourceFile, forceZstdInput, w); err != nil {
 			return err
 		}
-		// Publish the identity before the new parquet becomes visible. An
-		// interrupted fetch can leave a sidecar, which lookups ignore without data.
-		if newEntry != nil && !replacing {
+		switch {
+		case newEntry == nil:
+			return nil
+		case replacing:
+			// Nothing verifies the file at the path: several queries can
+			// share a file name, so it may be another query's only copy.
+			// It is kept, out of the views, not overwritten.
+			var err error
+			setAside, err = setAsideUnverified(root, relParquet)
+			return err
+		default:
+			// Publish the identity before the new parquet becomes visible. An
+			// interrupted fetch can leave a sidecar, which lookups ignore without data.
 			return writeManifestInRoot(root, relParquet, *newEntry)
 		}
-		return nil
 	})
-	if err != nil || newEntry == nil || !replacing {
+	if err != nil {
+		if setAside != "" {
+			// The replacement failed, so put the old file back as it was.
+			_ = renameCacheFile(root, setAside, relParquet)
+		}
 		return err
 	}
-	// The file being replaced had no manifest that verified it. A manifest
-	// written before the new data was in place would vouch for the old data
-	// if the replacement failed, so it is written only now.
+	if setAside == "" {
+		return nil
+	}
+	// A manifest written before the new data was in place would vouch for the
+	// old data if the replacement failed, so it is written only now.
 	return writeManifestInRoot(root, relParquet, *newEntry)
+}
+
+// setAsideUnverified renames the Parquet file at path, inside root, so that
+// its name ends in unverifiedSuffix, and returns the new path. The file is
+// kept but no longer matches the views' "*.parquet". An earlier file that was
+// set aside under the same name is not replaced.
+func setAsideUnverified(root *os.Root, path string) (string, error) {
+	for n := 1; n <= maxSetAside; n++ {
+		aside := path + unverifiedSuffix
+		if n > 1 {
+			aside += "-" + strconv.Itoa(n)
+		}
+		if _, err := root.Lstat(aside); errors.Is(err, os.ErrNotExist) {
+			return aside, renameCacheFile(root, path, aside)
+		} else if err != nil {
+			return "", err
+		}
+	}
+	return "", fmt.Errorf("too many files set aside for %q", path)
+}
+
+// maxSetAside is the highest number setAsideUnverified appends to a name.
+const maxSetAside = 1000
+
+// isSetAsideName reports whether name is one that setAsideUnverified
+// generates: "x.parquet.unverified", or that followed by "-2" up to
+// "-1000". The last occurrence of the suffix is the one that counts, since a
+// symbol can contain it. Other files that merely contain the suffix are not
+// the cache's.
+func isSetAsideName(name string) bool {
+	const marker = ".parquet" + unverifiedSuffix
+	i := strings.LastIndex(name, marker)
+	if i <= 0 {
+		return false
+	}
+	rest := name[i+len(marker):]
+	if rest == "" {
+		return true
+	}
+	digits, ok := strings.CutPrefix(rest, "-")
+	if !ok {
+		return false
+	}
+	n, err := strconv.Atoi(digits)
+	// Itoa rules out forms the writer never produces, such as "02" and "+2".
+	return err == nil && n >= 2 && n <= maxSetAside && strconv.Itoa(n) == digits
 }
 
 // writeCacheDbn keeps a copy of the zstd DBN in sourceFile beside parquetPath
@@ -428,6 +491,11 @@ func atomicCacheWrite(root *os.Root, dst string, perm os.FileMode, write func(io
 // variable so that tests can make the move fail.
 var renameCacheFile = (*os.Root).Rename
 
+// unverifiedSuffix is appended to the name of a Parquet file that is set
+// aside because nothing shows which query wrote it. The name no longer ends
+// in ".parquet", so the file is kept on disk but left out of the views.
+const unverifiedSuffix = ".unverified"
+
 // writeCacheManifest writes a sidecar JSON manifest for parquetPath using
 // filesystem operations rooted at s.cacheDir.
 func (s *Server) writeCacheManifest(parquetPath string, m CacheManifest) error {
@@ -487,6 +555,12 @@ func (m CacheManifest) filename(legacy bool) string {
 // incomplete, so the query that produced it is unknown.
 var errUnverifiedEntry = errors.New("cannot verify query identity")
 
+// verifiesQuery reports whether the manifest, which may be nil, records the
+// query that produced its file.
+func (m *CacheManifest) verifiesQuery() bool {
+	return m != nil && len(m.Symbols) > 0 && m.StypeIn != "" && m.Start != "" && m.End != ""
+}
+
 // entryManifest distinguishes a missing data file from one whose ownership
 // cannot be verified (errUnverifiedEntry). Never report the latter as a hit,
 // and replace it only when the caller explicitly forces a refetch.
@@ -502,7 +576,7 @@ func entryManifest(root *os.Root, path string) (*CacheManifest, error) {
 		return nil, fmt.Errorf("non-regular cache entry %q", path)
 	}
 	m := readManifestInRoot(root, path)
-	if m == nil || len(m.Symbols) == 0 || m.StypeIn == "" || m.Start == "" || m.End == "" {
+	if !m.verifiesQuery() {
 		return nil, fmt.Errorf("%w for cache entry %q: missing or invalid manifest", errUnverifiedEntry, path)
 	}
 	q := m.normalizedQuery()
@@ -554,6 +628,10 @@ func promoteLegacy(root *os.Root, src string, owner CacheManifest, moving map[st
 // with errUnverifiedEntry. When replaceUnverified is set (a forced refetch),
 // such a file is reported as a miss instead, so the caller overwrites the
 // requested name; an unverified file at the legacy name is left untouched.
+//
+// Once the requested name holds a verified entry, an unverified file at the
+// legacy name no longer fails the lookup. It is set aside (see
+// setAsideUnverified) so that the views do not count its rows as well.
 func (s *Server) lookupCacheEntry(path string, want CacheManifest, replaceUnverified bool) (os.FileInfo, error) {
 	rel, ok := cacheRelFilePath(path, s.cacheDir)
 	if !ok {
@@ -605,7 +683,23 @@ func (s *Server) lookupCacheEntry(path string, want CacheManifest, replaceUnveri
 		// A literal legacy name may belong to a different already-encoded
 		// query. Only migrate a candidate with a matching sidecar.
 		owner, err := entryManifest(schema, legacy)
-		if replaceUnverified && errors.Is(err, errUnverifiedEntry) {
+		if errors.Is(err, errUnverifiedEntry) && (existing != nil || replaceUnverified) {
+			// The requested name holds, or is about to get, the verified
+			// entry, so the unverified file does not decide this lookup.
+			if existing != nil {
+				// The file may be an old copy of this query's data, which the
+				// view would then count twice. Its name does not prove that:
+				// several queries can share a legacy name. So it is kept, out
+				// of the views, not deleted.
+				moved = true
+				aside, err := setAsideUnverified(schema, legacy)
+				if err != nil {
+					return nil, err
+				}
+				if s.Logger != nil {
+					s.Logger.Warn("set aside unverified cache file", "file", legacy, "as", aside)
+				}
+			}
 			owner, err = nil, nil
 		}
 		if err != nil {
@@ -785,10 +879,45 @@ func (s *Server) scanRawViews() (views map[string]rawView, broken map[string]str
 				broken[viewName] = filepath.Base(matches[i]) + " is not a readable Parquet file"
 				continue
 			}
+			if dup := unsettledLegacyCopy(matches); dup != "" {
+				broken[viewName] = dup + " is an unverified file that may repeat the rows of a verified entry; it could not be set aside"
+				continue
+			}
 			views[viewName] = rawViewForFiles(sc.Name(), parquetGlob, matches)
 		}
 	}
 	return views, broken
+}
+
+// unsettledLegacyCopy looks, among the Parquet files of one directory, for a
+// verified entry whose v0.11.0 file name is also present with no usable
+// manifest, and returns that file's name, or "". lookupCacheEntry sets such a
+// file aside; while it is still there, the view would count its rows too.
+func unsettledLegacyCopy(files []string) string {
+	names := make(map[string]bool, len(files))
+	for _, f := range files {
+		names[filepath.Base(f)] = true
+	}
+	if len(files) < 2 {
+		return ""
+	}
+	for _, f := range files {
+		// The legacy name comes from the manifest. The current name does not
+		// show whether it differs: a long name is truncated, which can drop
+		// every escaped character.
+		m := readManifest(f)
+		if !m.verifiesQuery() {
+			continue
+		}
+		legacy := m.normalizedQuery().filename(true)
+		if legacy == filepath.Base(f) || !names[legacy] {
+			continue
+		}
+		if !readManifest(filepath.Join(filepath.Dir(f), legacy)).verifiesQuery() {
+			return legacy
+		}
+	}
+	return ""
 }
 
 // isParquetFile reports whether path starts and ends with the Parquet magic
@@ -838,17 +967,6 @@ func (s *Server) viewSet(raw map[string]rawView) ntduckbox.ViewSet {
 		set.SQL[alias] = aliasViewSQL(viewName, schema)
 	}
 	return set
-}
-
-// refreshViewForSchema refreshes the DuckDB view catalog for the given dataset/schema.
-func (s *Server) refreshViewForSchema(dataset, schema string) {
-	if s.box == nil {
-		return
-	}
-	if !isSafeName(dataset) || !isSafeName(schema) {
-		return
-	}
-	_ = s.refreshViews()
 }
 
 // queryDuckDBOptions controls query execution and output formatting.
@@ -1117,7 +1235,7 @@ func removeCacheFilesInRoot(root *os.Root, relDir string) int {
 			}
 			_ = root.Remove(manifestPath(relFile))
 			_ = root.Remove(dbnPath(relFile))
-		} else if strings.HasSuffix(name, ".json") || strings.HasSuffix(name, ".dbn.zst") {
+		} else if strings.HasSuffix(name, ".json") || strings.HasSuffix(name, ".dbn.zst") || isSetAsideName(name) {
 			_ = root.Remove(filepath.Join(relDir, name))
 		}
 	}
