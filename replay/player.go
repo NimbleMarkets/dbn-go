@@ -19,7 +19,7 @@ import (
 //
 // If the stream it returns has a Close method, the Player calls it when it is
 // done with the stream. The records must be in DBN version 3 layout, which
-// those of a dbn_bundle.Source are.
+// those of a Source are: AddStream is the usual way to add one.
 type Opener func() (dbn.RecordSource, error)
 
 // Options configure a Player.
@@ -181,7 +181,7 @@ func (p *Player) Add(open Opener) (int, error) {
 		return -1, errors.New("replay: an opener returned no stream")
 	}
 	if _, err := p.merger.Add(source); err != nil {
-		closeSource(source)
+		_ = closeSource(source) // its error would hide the one being returned
 		return -1, err
 	}
 	p.openers = append(p.openers, open)
@@ -207,7 +207,7 @@ func closeSource(source dbn.RecordSource) error {
 // restart closes every stream, opens them again, and sets the pass.
 func (p *Player) restart(pass int) error {
 	for _, source := range p.sources {
-		closeSource(source)
+		_ = closeSource(source) // a stream being replaced; its records are already read
 	}
 	p.sources = p.sources[:0]
 	p.merger = dbn.NewTemporalMergerOrdered(p.opts.Order)

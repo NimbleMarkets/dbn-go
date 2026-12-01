@@ -51,16 +51,22 @@ func (s *Symbols) AddMetadata(source int, meta *dbn.Metadata) error {
 	if meta == nil {
 		return errors.New("replay: no metadata")
 	}
-	entry, err := s.source(source)
-	if err != nil {
-		return err
+	if source < 0 {
+		return fmt.Errorf("replay: source %d is not a source", source)
 	}
 	mappings := dbn.NewTsSymbolMap()
 	if err := mappings.FillFromMetadata(meta); err != nil {
 		return fmt.Errorf("replay: source %d: %w", source, err)
 	}
-	entry.metadata = mappings
+	s.setMetadata(source, mappings)
 	return nil
+}
+
+// setMetadata gives a source, whose index is not negative, mappings already
+// built from its metadata.
+func (s *Symbols) setMetadata(source int, mappings *dbn.TsSymbolMap) {
+	entry, _ := s.source(source)
+	entry.metadata = mappings
 }
 
 // Observe looks at a record a Player delivered and, when it is a symbol
