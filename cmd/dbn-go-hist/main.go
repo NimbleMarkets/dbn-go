@@ -665,36 +665,19 @@ var getRangeCmd = &cobra.Command{
 	Short:   "Download a range of data from the Hist API",
 	Args:    cobra.ArbitraryArgs,
 	Run: func(cmd *cobra.Command, args []string) {
-		// Check for file creation first
-		var writer io.Writer
-		var closer io.Closer
-		fileCloser := func() {
-			if closer != nil {
-				closer.Close()
-			}
-		}
-		if outputFile != "-" {
-			file, err := os.Create(outputFile)
-			requireNoErrorMsg(err, "error creating output file")
-			writer, closer = file, file
-		} else {
-			writer, closer = os.Stdout, nil
-		}
-		defer fileCloser()
-
-		// Now proceed with request
 		apiKey := requireDatabentoApiKey()
 		symbols := requireSymbolArgs(args)
 		jobParams := getSubmitJobParams(symbols)
 
 		requireBudgetApproval(apiKey, symbols, &jobParams)
 
-		dbnData, err := dbn_hist.GetRange(apiKey, jobParams)
-		requireNoErrorMsg(err, "error getting range")
-
-		// Write the output
-		_, err = writer.Write(dbnData)
-		requireNoErrorMsg(err, "error writing output")
+		// The response is streamed to the output as it arrives, and an
+		// output file is replaced only once the whole of it is there.
+		err := streamRangeTo(outputFile, os.Stdout, func(w io.Writer) error {
+			_, err := dbn_hist.GetRangeToWriter(apiKey, jobParams, w)
+			return err
+		})
+		requireNoErrorMsg(err, "error getting range:")
 	},
 }
 
