@@ -122,6 +122,11 @@ func upgradeRecordToV3(dst []byte, raw []byte, version uint8, tsOut bool) ([]byt
 	if tsOut {
 		recordLen -= 8
 	}
+	// The check above was of the bytes passed in, which may run past the
+	// record. A record that is only a header holds nothing either.
+	if recordLen <= RHeader_Size {
+		return dst, ErrNoRecord
+	}
 	if version == 0 {
 		version = HeaderVersion3
 	}

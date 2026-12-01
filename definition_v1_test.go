@@ -335,3 +335,37 @@ func TestVersion1DefinitionThatIsNotOne(t *testing.T) {
 		}
 	})
 }
+
+// A record that is only a header holds nothing to upgrade. Whether it is
+// refused must not depend on what follows it in the buffer it was passed in.
+func TestUpgradeRecordToV3RefusesHeaderOnlyRecord(t *testing.T) {
+	header := make([]byte, 16)
+	header[0], header[1] = 16/4, byte(dbn.RType_Mbp0)
+
+	for name, raw := range map[string][]byte{
+		"alone":                  header,
+		"with bytes after it":    append(bytes.Clone(header), 1, 2, 3, 4),
+		"with a record after it": append(bytes.Clone(header), v1Definition()...),
+	} {
+		t.Run(name, func(t *testing.T) {
+			out, err := dbn.UpgradeRecordToV3(nil, raw, dbn.HeaderVersion3)
+			if !errors.Is(err, dbn.ErrNoRecord) {
+				t.Errorf("error is %v, want ErrNoRecord", err)
+			}
+			if len(out) != 0 {
+				t.Errorf("appended %d bytes", len(out))
+			}
+		})
+	}
+
+	// The same holds when all that follows the header is its ts_out.
+	withTsOut := append(bytes.Clone(header), 1, 2, 3, 4, 5, 6, 7, 8)
+	withTsOut[0] = 24 / 4
+	scanner := v1Stream(t, 1, withTsOut)
+	if !scanner.Next() {
+		t.Fatalf("no record: %v", scanner.Error())
+	}
+	if out, err := scanner.LastRecordV3(nil); !errors.Is(err, dbn.ErrNoRecord) || len(out) != 0 {
+		t.Errorf("LastRecordV3 of a header and its ts_out gave %d bytes and error %v, want ErrNoRecord", len(out), err)
+	}
+}
