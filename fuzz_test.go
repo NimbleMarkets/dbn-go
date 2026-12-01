@@ -42,6 +42,8 @@ var fuzzRecordFactories = []func() fuzzRecord{
 	func() fuzzRecord { return &dbn.SystemMsg{} },
 	func() fuzzRecord { return &dbn.SymbolMappingMsgV1{} },
 	func() fuzzRecord { return &dbn.SymbolMappingMsgV2{} },
+	// New kinds go at the end, so that the kind of a saved input keeps its meaning.
+	func() fuzzRecord { return &dbn.InstrumentDefMsgV1{} },
 }
 
 func FuzzRecordDecode(f *testing.F) {
@@ -175,6 +177,7 @@ func FuzzDbnScanner(f *testing.F) {
 		"tests/data/test_data.statistics.v1.dbn.zst",
 		"tests/data/test_data.statistics.v2.dbn.zst",
 		"tests/data/test_data.statistics.v3.dbn.zst",
+		"tests/data/test_data.definition.v1.dbn.zst",
 		"tests/data/test_data.definition.v2.dbn.zst",
 		"tests/data/test_data.definition.v3.dbn.zst",
 		"tests/data/test_data.status.v2.dbn.zst",
@@ -220,8 +223,21 @@ func FuzzDbnScanner(f *testing.F) {
 			_, _ = scanner.DecodeErrorMsg()
 			_, _ = scanner.DecodeSystemMsg()
 			_, _ = scanner.DecodeSymbolMappingMsg()
-			_, _ = scanner.DecodeStatMsg()
-			_, _ = scanner.DecodeInstrumentDefMsg()
+			// A statistic or definition from an older version comes out in the
+			// version 3 layout, and must say it is that long.
+			metadata, _ := scanner.Metadata()
+			older := metadata != nil && metadata.VersionNum < dbn.HeaderVersion3
+			if stat, err := scanner.DecodeStatMsg(); err == nil && older && stat.Header.Length != dbn.StatMsgV3_Size/4 {
+				t.Fatalf("an upgraded statistic says it is %d bytes", 4*int(stat.Header.Length))
+			}
+			if def, err := scanner.DecodeInstrumentDefMsg(); err == nil && older && def.Header.Length != dbn.InstrumentDefMsgV3_Size/4 {
+				t.Fatalf("an upgraded definition says it is %d bytes", 4*int(def.Header.Length))
+			}
+			if out, err := scanner.LastRecordV3([]byte{0xAA}); err == nil {
+				expectV3Record(t, out[1:], scanner.GetLastRecord()[:scanner.GetLastSize()])
+			} else if len(out) != 1 {
+				t.Fatalf("LastRecordV3 failed and still appended %d bytes", len(out)-1)
+			}
 			_, _ = dbn.DbnScannerDecode[dbn.Mbp0Msg](scanner)
 		}
 		// When stopped by EOF or a malformed/short record, decoders must not succeed on stale bytes.
@@ -244,6 +260,9 @@ func FuzzDbnScanner(f *testing.F) {
 			if _, err := scanner.DecodeInstrumentDefMsg(); err == nil {
 				t.Fatal("DecodeInstrumentDefMsg succeeded after failed/short Next()")
 			}
+			if _, err := scanner.LastRecordV3(nil); err == nil {
+				t.Fatal("LastRecordV3 succeeded after failed/short Next()")
+			}
 			if _, err := dbn.DbnScannerDecode[dbn.OhlcvMsg](scanner); err == nil {
 				t.Fatal("DbnScannerDecode succeeded after failed/short Next()")
 			}
@@ -251,6 +270,106 @@ func FuzzDbnScanner(f *testing.F) {
 		if !bytes.Equal(raw, before) {
 			t.Fatal("DbnScanner mutated input")
 		}
+	})
+}
+
+// expectV3Record checks a record that UpgradeRecordToV3 or LastRecordV3 made
+// from source: it says how long it is, it is as long as its type is in
+// version 3, it is still the record of the same type, publisher, instrument
+// and event time, and upgrading it again changes nothing.
+func expectV3Record(t *testing.T, rec, source []byte) {
+	t.Helper()
+	if len(rec) < dbn.RHeader_Size || 4*int(rec[0]) != len(rec) {
+		t.Fatalf("a record of %d bytes whose length byte says %d", len(rec), 4*int(rec[0]))
+	}
+	if !bytes.Equal(rec[1:dbn.RHeader_Size], source[1:dbn.RHeader_Size]) {
+		t.Fatalf("the header changed: % x became % x", source[1:dbn.RHeader_Size], rec[1:dbn.RHeader_Size])
+	}
+	want := map[dbn.RType]int{
+		dbn.RType_Statistics:    80,
+		dbn.RType_InstrumentDef: 520,
+		dbn.RType_SymbolMapping: 176,
+		dbn.RType_Error:         320,
+		dbn.RType_System:        320,
+	}
+	if size, ok := want[dbn.RType(rec[1])]; ok && len(rec) != size {
+		t.Fatalf("a record of rtype %#x is %d bytes, want %d", rec[1], len(rec), size)
+	}
+	again, err := dbn.UpgradeRecordToV3(nil, rec, dbn.HeaderVersion3)
+	if err != nil {
+		t.Fatalf("the record made does not upgrade as version 3: %v", err)
+	}
+	if !bytes.Equal(again, rec) {
+		t.Fatalf("upgrading the record made changed it:\n% x\n% x", rec, again)
+	}
+}
+
+// FuzzUpgradeRecordToV3 gives UpgradeRecordToV3 arbitrary bytes as a record of
+// any DBN version. It must not panic, change its input, or lose what it was
+// asked to append to, and whatever it accepts must be a whole version 3 record.
+func FuzzUpgradeRecordToV3(f *testing.F) {
+	// A record of each fixed layout, at and around its size, as each version.
+	for _, factory := range fuzzRecordFactories {
+		record := factory()
+		size := int(record.RSize())
+		raw := make([]byte, size+8) // includes a possible ts_out suffix
+		for j := range raw {
+			raw[j] = byte(j*37 + 11)
+		}
+		raw[0] = byte(size / 4)
+		if typed, ok := record.(interface{ RType() dbn.RType }); ok {
+			raw[1] = byte(typed.RType())
+		}
+		for version := uint8(0); version <= 4; version++ {
+			for _, n := range []int{0, 16, 17, size - 1, size, size + 8} {
+				f.Add(version, raw[:n])
+			}
+		}
+	}
+	// The first record of Databento's sample files, as its own version and as the others.
+	for _, name := range []string{
+		"tests/data/test_data.definition.v1.dbn.zst",
+		"tests/data/test_data.definition.v2.dbn.zst",
+		"tests/data/test_data.definition.v3.dbn.zst",
+		"tests/data/test_data.statistics.v1.dbn.zst",
+		"tests/data/test_data.statistics.v3.dbn.zst",
+		"tests/data/test_data.mbp-1.v1.dbn.zst",
+	} {
+		reader, closer, err := dbn.MakeCompressedReader(name, false)
+		if err != nil {
+			f.Fatal(err)
+		}
+		scanner := dbn.NewDbnScanner(reader)
+		if !scanner.Next() {
+			_ = closer.Close()
+			f.Fatalf("seed %s: %v", name, scanner.Error())
+		}
+		raw := bytes.Clone(scanner.GetLastRecord()[:scanner.GetLastSize()])
+		_ = closer.Close()
+		for version := uint8(1); version <= 3; version++ {
+			f.Add(version, raw)
+		}
+	}
+
+	f.Fuzz(func(t *testing.T, version uint8, raw []byte) {
+		if len(raw) > 1024 {
+			t.Skip()
+		}
+		before := bytes.Clone(raw)
+		out, err := dbn.UpgradeRecordToV3([]byte{0xAA, 0xBB}, raw, version)
+		if !bytes.Equal(raw, before) {
+			t.Fatal("UpgradeRecordToV3 mutated its input")
+		}
+		if len(out) < 2 || out[0] != 0xAA || out[1] != 0xBB {
+			t.Fatalf("lost the bytes it was to append to: % x", out)
+		}
+		if err != nil {
+			if len(out) != 2 {
+				t.Fatalf("failed and still appended %d bytes", len(out)-2)
+			}
+			return
+		}
+		expectV3Record(t, out[2:], raw)
 	})
 }
 
@@ -273,6 +392,8 @@ var fuzzJsonDecoders = []func(*dbn.JsonScanner) error{
 	func(s *dbn.JsonScanner) error { _, err := dbn.JsonScannerDecode[dbn.SystemMsg](s); return err },
 	func(s *dbn.JsonScanner) error { _, err := dbn.JsonScannerDecode[dbn.SymbolMappingMsgV1](s); return err },
 	func(s *dbn.JsonScanner) error { _, err := dbn.JsonScannerDecode[dbn.SymbolMappingMsgV2](s); return err },
+	// New kinds go at the end, so that the kind of a saved input keeps its meaning.
+	func(s *dbn.JsonScanner) error { _, err := dbn.JsonScannerDecode[dbn.InstrumentDefMsgV1](s); return err },
 }
 
 // FuzzCompressedReaderFrom feeds arbitrary bytes to the reader that decides

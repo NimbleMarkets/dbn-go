@@ -343,6 +343,7 @@ Everything that reads bytes it has no reason to trust has a target. `task fuzz-a
 | Package | Target | What it holds |
 | --- | --- | --- |
 | root | `FuzzRecordDecode`, `FuzzReadMetadata`, `FuzzDbnScanner`, `FuzzJsonScanner` | decoding never panics |
+| root | `FuzzUpgradeRecordToV3` | a record upgraded from any DBN version says how long it is, keeps its header, and upgrades to itself |
 | root | `FuzzSymbolMapIntervals` | symbol-map interval updates |
 | root | `FuzzCompressedReaderFrom` | plain input passes through unchanged; a zstd stream cannot ask for more memory than the limit |
 | root | `FuzzTrim` | what `Trim` writes is DBN that trims to itself |

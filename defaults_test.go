@@ -21,6 +21,7 @@ func TestDefaultRecordHeaders(t *testing.T) {
 		{"MboMsg", dbn.NewMboMsg().Header, dbn.RType_Mbo, dbn.MboMsg_Size},
 		{"StatMsgV2", dbn.NewStatMsgV2().Header, dbn.RType_Statistics, dbn.StatMsgV2_Size},
 		{"StatMsgV3", dbn.NewStatMsgV3().Header, dbn.RType_Statistics, dbn.StatMsgV3_Size},
+		{"InstrumentDefMsgV1", dbn.NewInstrumentDefMsgV1().Header, dbn.RType_InstrumentDef, dbn.InstrumentDefMsgV1_Size},
 		{"InstrumentDefMsgV2", dbn.NewInstrumentDefMsgV2().Header, dbn.RType_InstrumentDef, dbn.InstrumentDefMsgV2_Size},
 		{"InstrumentDefMsgV3", dbn.NewInstrumentDefMsgV3().Header, dbn.RType_InstrumentDef, dbn.InstrumentDefMsgV3_Size},
 		{"Mbp0Msg", dbn.NewMbp0Msg().Header, dbn.RType_Mbp0, dbn.Mbp0Msg_Size},
@@ -72,6 +73,7 @@ func TestDefaultChannelID(t *testing.T) {
 	ids := map[string]uint16{
 		"StatMsgV2":          dbn.NewStatMsgV2().ChannelID,
 		"StatMsgV3":          dbn.NewStatMsgV3().ChannelID,
+		"InstrumentDefMsgV1": dbn.NewInstrumentDefMsgV1().ChannelID,
 		"InstrumentDefMsgV2": dbn.NewInstrumentDefMsgV2().ChannelID,
 		"InstrumentDefMsgV3": dbn.NewInstrumentDefMsgV3().ChannelID,
 	}
@@ -171,5 +173,38 @@ func TestDefaultOtherRecords(t *testing.T) {
 	}
 	if sys := dbn.NewSystemMsg(); sys.Code != dbn.SystemCode_Unset {
 		t.Errorf("SystemMsg defaults wrong: %+v", sys)
+	}
+}
+
+// The default definition of an older version, upgraded, is the default
+// version 3 definition, as upstream's test_default_equivalency holds. The
+// upgrade here leaves the leg price, delta and side zero, where a version 3
+// default marks them undefined.
+func TestDefaultDefinitionsUpgradeToTheVersion3Default(t *testing.T) {
+	want := dbn.NewInstrumentDefMsgV3()
+	want.LegPrice, want.LegDelta, want.LegSide = 0, 0, 0
+
+	for name, tt := range map[string]struct {
+		version uint8
+		record  any
+	}{
+		"version 1": {dbn.HeaderVersion1, dbn.NewInstrumentDefMsgV1()},
+		"version 2": {dbn.HeaderVersion2, dbn.NewInstrumentDefMsgV2()},
+	} {
+		t.Run(name, func(t *testing.T) {
+			raw, err := binary.Append(nil, binary.LittleEndian, tt.record)
+			if err != nil {
+				t.Fatal(err)
+			}
+			upgraded, err := dbn.UpgradeRecordToV3(nil, raw, tt.version)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got dbn.InstrumentDefMsgV3
+			if err := got.Fill_Raw(upgraded); err != nil {
+				t.Fatal(err)
+			}
+			expectDefinition(t, got, want)
+		})
 	}
 }

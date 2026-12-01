@@ -115,6 +115,58 @@ func NewInstrumentDefMsgV3() InstrumentDefMsgV3 {
 	}
 }
 
+// NewInstrumentDefMsgV1 returns a InstrumentDefMsgV1 with the same defaults as the upstream DBN `Default` implementation.
+func NewInstrumentDefMsgV1() InstrumentDefMsgV1 {
+	return InstrumentDefMsgV1{
+		Header:                  defaultRecordHeader(RType_InstrumentDef, InstrumentDefMsgV1_Size),
+		TsRecv:                  UNDEF_TIMESTAMP,
+		MinPriceIncrement:       UNDEF_PRICE,
+		DisplayFactor:           UNDEF_PRICE,
+		Expiration:              UNDEF_TIMESTAMP,
+		Activation:              UNDEF_TIMESTAMP,
+		HighLimitPrice:          UNDEF_PRICE,
+		LowLimitPrice:           UNDEF_PRICE,
+		MaxPriceVariation:       UNDEF_PRICE,
+		TradingReferencePrice:   UNDEF_PRICE,
+		UnitOfMeasureQty:        UNDEF_PRICE,
+		MinPriceIncrementAmount: UNDEF_PRICE,
+		PriceRatio:              UNDEF_PRICE,
+		InstAttribValue:         math.MaxInt32,
+		MarketDepthImplied:      math.MaxInt32,
+		MarketDepth:             math.MaxInt32,
+		MarketSegmentID:         math.MaxUint32,
+		MaxTradeVol:             math.MaxUint32,
+		MinLotSize:              math.MaxInt32,
+		MinLotSizeBlock:         math.MaxInt32,
+		MinLotSizeRoundLot:      math.MaxInt32,
+		MinTradeVol:             math.MaxUint32,
+		ContractMultiplier:      math.MaxInt32,
+		DecayQuantity:           math.MaxInt32,
+		OriginalContractSize:    math.MaxInt32,
+		TradingReferenceDate:    math.MaxUint16,
+		ApplID:                  math.MaxInt16,
+		MaturityYear:            math.MaxUint16,
+		DecayStartDate:          math.MaxUint16,
+		ChannelID:               math.MaxUint16,
+		StrikePrice:             UNDEF_PRICE,
+		MatchAlgorithm:          byte(MatchAlgorithm_Undefined),
+		MdSecurityTradingStatus: math.MaxUint8,
+		MainFraction:            math.MaxUint8,
+		PriceDisplayFormat:      math.MaxUint8,
+		SettlPrice_type:         math.MaxUint8,
+		SubFraction:             math.MaxUint8,
+		UnderlyingProduct:       math.MaxUint8,
+		SecurityUpdateAction:    byte(Add),
+		MaturityMonth:           math.MaxUint8,
+		MaturityDay:             math.MaxUint8,
+		MaturityWeek:            math.MaxUint8,
+		UserDefinedInstrument:   UserDefinedInstrument_No,
+		ContractMultiplierUnit:  math.MaxInt8,
+		FlowScheduleType:        math.MaxInt8,
+		TickRule:                math.MaxUint8,
+	}
+}
+
 // NewInstrumentDefMsgV2 returns a InstrumentDefMsgV2 with the same defaults as the upstream DBN `Default` implementation.
 func NewInstrumentDefMsgV2() InstrumentDefMsgV2 {
 	return InstrumentDefMsgV2{

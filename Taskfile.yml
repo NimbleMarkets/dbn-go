@@ -444,6 +444,7 @@ tasks:
       - go test . -run '^$' -fuzz '^FuzzReadMetadata$' -fuzztime='{{.TIME}}' -parallel='{{.PARALLEL}}'
       - go test . -run '^$' -fuzz '^FuzzSymbolMapIntervals$' -fuzztime='{{.TIME}}' -parallel='{{.PARALLEL}}'
       - go test . -run '^$' -fuzz '^FuzzDbnScanner$' -fuzztime='{{.TIME}}' -parallel='{{.PARALLEL}}'
+      - go test . -run '^$' -fuzz '^FuzzUpgradeRecordToV3$' -fuzztime='{{.TIME}}' -parallel='{{.PARALLEL}}'
       - go test . -run '^$' -fuzz '^FuzzJsonScanner$' -fuzztime='{{.TIME}}' -parallel='{{.PARALLEL}}'
       - go test . -run '^$' -fuzz '^FuzzCompressedReaderFrom$' -fuzztime='{{.TIME}}' -parallel='{{.PARALLEL}}'
       - go test . -run '^$' -fuzz '^FuzzTrim$' -fuzztime='{{.TIME}}' -parallel='{{.PARALLEL}}'
