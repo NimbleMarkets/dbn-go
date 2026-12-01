@@ -447,8 +447,13 @@ tasks:
       - go test . -run '^$' -fuzz '^FuzzJsonScanner$' -fuzztime='{{.TIME}}' -parallel='{{.PARALLEL}}'
       - go test . -run '^$' -fuzz '^FuzzCompressedReaderFrom$' -fuzztime='{{.TIME}}' -parallel='{{.PARALLEL}}'
       - go test . -run '^$' -fuzz '^FuzzTrim$' -fuzztime='{{.TIME}}' -parallel='{{.PARALLEL}}'
+      - go test . -run '^$' -fuzz '^FuzzTemporalMerger$' -fuzztime='{{.TIME}}' -parallel='{{.PARALLEL}}'
       - go test ./live -run '^$' -fuzz '^FuzzLiveGatewayControl$' -fuzztime='{{.TIME}}' -parallel='{{.PARALLEL}}'
+      - go test ./replay -run '^$' -fuzz '^FuzzSource$' -fuzztime='{{.TIME}}' -parallel='{{.PARALLEL}}'
+      - go test ./replay -run '^$' -fuzz '^FuzzPlayer$' -fuzztime='{{.TIME}}' -parallel='{{.PARALLEL}}'
+      - go test ./replay -run '^$' -fuzz '^FuzzSymbolsObserve$' -fuzztime='{{.TIME}}' -parallel='{{.PARALLEL}}'
       - go test ./levels -run '^$' -fuzz '^FuzzSamplerApply$' -fuzztime='{{.TIME}}' -parallel='{{.PARALLEL}}'
+      - go test ./levels -run '^$' -fuzz '^FuzzChanges$' -fuzztime='{{.TIME}}' -parallel='{{.PARALLEL}}'
 
   go-test-integration:
     desc: 'Test Go integration paths requiring Databento credentials'

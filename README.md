@@ -319,9 +319,10 @@ We include [some tools](./cmd/README.md) to make our lives easier. [Installation
 
 ## Fuzzing
 
-The root package includes fuzz targets for binary record decoding, metadata parsing,
-and symbol-map interval updates. Their seed cases run with `go test .` and require
-no API credentials. Run one target at a time for mutation-based fuzzing:
+The library has fuzz targets for binary record decoding, metadata parsing,
+symbol-map interval updates, and the readers, merger, replay and level sampling
+built on them. Their seed cases run with `go test ./...` and require no API
+credentials. Run one target at a time for mutation-based fuzzing:
 
 ```bash
 task fuzz                                      # Record decoding, 30 seconds, 2 workers
@@ -336,6 +337,23 @@ go test . -run '^$' -fuzz '^FuzzRecordDecode$' -fuzztime=30s -parallel=2
 go test . -run '^$' -fuzz '^FuzzReadMetadata$' -fuzztime=30s -parallel=2
 go test . -run '^$' -fuzz '^FuzzSymbolMapIntervals$' -fuzztime=30s -parallel=2
 ```
+
+Everything that reads bytes it has no reason to trust has a target. `task fuzz-all` runs each for a short time (`TIME=10s` by default):
+
+| Package | Target | What it holds |
+| --- | --- | --- |
+| root | `FuzzRecordDecode`, `FuzzReadMetadata`, `FuzzDbnScanner`, `FuzzJsonScanner` | decoding never panics |
+| root | `FuzzSymbolMapIntervals` | symbol-map interval updates |
+| root | `FuzzCompressedReaderFrom` | plain input passes through unchanged; a zstd stream cannot ask for more memory than the limit |
+| root | `FuzzTrim` | what `Trim` writes is DBN that trims to itself |
+| root | `FuzzTemporalMerger` | every record is emitted once, each source's order is kept, and each step emits the least key, under every `MergeOrder` |
+| `live` | `FuzzLiveGatewayControl` | gateway control messages never panic the parser |
+| `replay` | `FuzzSource` | every record handed out is exactly as long as its length byte says |
+| `replay` | `FuzzPlayer` | a call never delivers more than its limit, with and without a loop, across a seek |
+| `replay` | `FuzzSymbolsObserve` | a record that is refused teaches no mapping |
+| `levels` | `FuzzSamplerApply`, `FuzzChanges` | levels the sampler returns are ones it can answer for; a change is inside the span asked for |
+
+For a target outside the root package, name the package: `task fuzz PKG=./replay TARGET=FuzzPlayer TIME=5m`.
 
 Increase `-fuzztime` for longer runs. Go saves failing inputs under
 `testdata/fuzz/<target>/`; keep these as regression cases. The targets limit input
