@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+This release is about playing recorded market data back: to Live clients, to a program that draws it, and in a browser. It also reads the version 1 instrument definitions that Databento still sends for most datasets. Thanks to Marcus Felker (@mfelker), whose work is behind the live server.
+
+### Highlights
+
+ * **A local Live gateway.** `dbn-go-live-server` replays DBN files, or fans out a live DBN stream, over Databento's Live protocol, so a Live client can be tested without the real gateway. The servers are also in the `live` package, as `Server` and `StreamServer` (#11, #30, thanks @mfelker).
+ * **Replay for programs that draw.** The new `replay` package plays recorded DBN back a bounded batch at a time, with seeking and looping. It starts no goroutine and reads no clock, so it behaves the same natively and in a browser.
+ * **Price levels over time.** The new `levels` package gives the levels each publisher showed for an instrument, as of any time, from MBP-1 and MBP-10 records.
+ * **DBN in the browser.** The reader builds as WebAssembly with Go or TinyGo, and reads zstd from memory. CI builds and tests the Go build.
+ * **Version 1 instrument definitions.** Reading one used to be an error. Databento's documentation says most datasets are still served in version 1, so a definition file downloaded from one of them could not be read at all.
+ * **Cut and merge streams.** `Trim` cuts a DBN stream to a time window, symbols and publishers without re-encoding it, and `TemporalMerger` merges streams in time order.
+ * **Downloads that stream.** `hist.GetRangeToWriter` and `dbn-go-hist get-range` write a response as it arrives, and `get-range` no longer empties its output file before the download has succeeded.
+
+### Details
+
  * Add `MakeCompressedReaderFrom`, which wraps any `io.Reader` and decompresses when the stream starts with a zstd magic number. It needs no file name or file system, and decompresses inside the caller's `Read` without starting goroutines, so DBN can be read from memory in a browser. It refuses a zstd stream that declares a window over 128 MB (`DefaultZstdMaxWindow`), which a decoder would otherwise allocate before reading anything; `WithZstdMaxWindow` changes the limit.
  * The root package, `hist`, and `live` are now built for `js/wasm` in CI, and the reader's tests run there under Node (`task cross-wasm`). A test holds that the root package imports no networking, HTTP, terminal, Arrow, or Parquet code.
  * Add `dbn-go-wasm-bench`, a development tool that measures DBN decoding in a browser and collects the results, and `task wasm-size`, which reports what reading DBN adds to a WebAssembly binary.
