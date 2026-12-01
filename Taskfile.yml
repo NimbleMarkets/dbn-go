@@ -65,7 +65,7 @@ tasks:
   clean:
     desc: 'Clean all'
     cmds:
-      - rm -f bin/dbn-go-file bin/dbn-go-hist bin/dbn-go-live bin/dbn-go-live-server bin/dbn-go-mcp-meta bin/dbn-go-mcp-data bin/dbn-go-tui bin/dbn-go-slurp-docs
+      - rm -f bin/dbn-go-file bin/dbn-go-hist bin/dbn-go-live bin/dbn-go-live-server bin/dbn-go-mcp-meta bin/dbn-go-mcp-data bin/dbn-go-tui bin/dbn-go-slurp-docs bin/dbn-go-chart
       - rm -rf bin/dbn-go-wasm-bench bin/wasm-bench bin/wasm-bench-tinygo
 
   docker-build:
@@ -84,6 +84,7 @@ tasks:
       - go mod tidy
       - go -C ./cmd/dbn-go-mcp-data mod tidy
       - go -C ./cmd/dbn-go-slurp-docs mod tidy
+      - go -C ./cmd/dbn-go-chart mod tidy
     sources:
       - ./*.go
       - hist/*.go
@@ -97,6 +98,7 @@ tasks:
       - go mod tidy -diff
       - go -C ./cmd/dbn-go-mcp-data mod tidy -diff
       - go -C ./cmd/dbn-go-slurp-docs mod tidy -diff
+      - go -C ./cmd/dbn-go-chart mod tidy -diff
 
   go-verify:
     desc: 'Verify module dependencies'
@@ -104,6 +106,7 @@ tasks:
       - go mod verify
       - go -C ./cmd/dbn-go-mcp-data mod verify
       - go -C ./cmd/dbn-go-slurp-docs mod verify
+      - go -C ./cmd/dbn-go-chart mod verify
 
   fmt:
     desc: 'Format Go sources'
@@ -121,12 +124,14 @@ tasks:
       - go vet -mod=readonly ./...
       - go -C ./cmd/dbn-go-mcp-data vet -mod=readonly ./...
       - go -C ./cmd/dbn-go-slurp-docs vet -mod=readonly ./...
+      - go -C ./cmd/dbn-go-chart vet -mod=readonly ./...
 
   test-race:
     desc: 'Run tests with race detection'
     cmds:
       - go test -mod=readonly -race ./...
       - go -C ./cmd/dbn-go-mcp-data test -mod=readonly -race ./...
+      - go -C ./cmd/dbn-go-chart test -mod=readonly -race ./...
 
   cross-windows:
     desc: 'Compile and vet pure-Go packages for Windows, which CI does not run on (the release ships them)'
@@ -137,7 +142,9 @@ tasks:
       - go build -mod=readonly -o /dev/null ./...
       - go vet -mod=readonly ./...
       - go -C ./cmd/dbn-go-slurp-docs build -mod=readonly -o /dev/null ./...
+      - go -C ./cmd/dbn-go-chart build -mod=readonly -o /dev/null ./...
       - go -C ./cmd/dbn-go-slurp-docs vet -mod=readonly ./...
+      - go -C ./cmd/dbn-go-chart vet -mod=readonly ./...
 
   cross-wasm:
     desc: 'Compile the library packages for js/wasm and run the WebAssembly tests under Node'
@@ -196,6 +203,7 @@ tasks:
       - go run honnef.co/go/tools/cmd/staticcheck@latest ./...
       - cd ./cmd/dbn-go-mcp-data && go run honnef.co/go/tools/cmd/staticcheck@latest ./...
       - cd ./cmd/dbn-go-slurp-docs && go run honnef.co/go/tools/cmd/staticcheck@latest ./...
+      - cd ./cmd/dbn-go-chart && go run honnef.co/go/tools/cmd/staticcheck@latest ./...
 
   vulncheck:
     desc: 'Check the modules linked for known vulnerabilities'
@@ -203,6 +211,7 @@ tasks:
       - go run golang.org/x/vuln/cmd/govulncheck@latest ./...
       - cd ./cmd/dbn-go-mcp-data && go run golang.org/x/vuln/cmd/govulncheck@latest ./...
       - cd ./cmd/dbn-go-slurp-docs && go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+      - cd ./cmd/dbn-go-chart && go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
   ci:
     desc: 'Check the pinned release dependencies, ignoring local workspaces'
@@ -251,6 +260,7 @@ tasks:
       - build-dbn-go-mcp-data
       - build-dbn-go-tui
       - build-dbn-go-slurp-docs
+      - build-dbn-go-chart
 
   build-dbn-go-file:
     desc: 'Build dbn-go-file'
@@ -406,6 +416,18 @@ tasks:
     cmds:
       - go -C ./cmd/dbn-go-slurp-docs build -o ../../bin/dbn-go-slurp-docs .
 
+  build-dbn-go-chart:
+    desc: 'Build dbn-go-chart'
+    deps: [go-tidy]
+    sources:
+      - ./*.go
+      - cmd/dbn-go-chart/*.go
+      - internal/version/*.go
+    generates:
+      - bin/dbn-go-chart
+    cmds:
+      - go -C ./cmd/dbn-go-chart build -o ../../bin/dbn-go-chart .
+
   go-test:
     desc: 'Test Go (offline-safe)'
     deps: [go-tidy]
@@ -417,6 +439,7 @@ tasks:
       - cmd/dbn-go-live-server/*.go
       - cmd/dbn-go-mcp-meta/*.go
       - cmd/dbn-go-mcp-data/**/*.go
+      - cmd/dbn-go-chart/*.go
       - cmd/dbn-go-tui/*.go
       - hist/*.go
       - internal/**/*.go
@@ -424,6 +447,7 @@ tasks:
     cmds:
       - go test ./...
       - go -C ./cmd/dbn-go-mcp-data test ./...
+      - go -C ./cmd/dbn-go-chart test ./...
 
   fuzz:
     desc: 'Run a fuzz session (PKG=. TARGET=FuzzRecordDecode TIME=30s PARALLEL=2)'

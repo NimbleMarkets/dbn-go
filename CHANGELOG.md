@@ -16,6 +16,7 @@ This release is about playing recorded market data back: to Live clients, to a p
 
 ### Details
 
+ * Add `dbn-go-chart`, which charts a DBN file or a subset of it (by symbol, instrument, time range, and record limit) as an interactive terminal chart, a terminal or PNG image, an Apache ECharts page, or a flint chart document. It is a separate Go module (`cmd/dbn-go-chart`) because `flint-ntcharts` requires Go 1.26.8.
  * Add `MakeCompressedReaderFrom`, which wraps any `io.Reader` and decompresses when the stream starts with a zstd magic number. It needs no file name or file system, and decompresses inside the caller's `Read` without starting goroutines, so DBN can be read from memory in a browser. It refuses a zstd stream that declares a window over 128 MB (`DefaultZstdMaxWindow`), which a decoder would otherwise allocate before reading anything; `WithZstdMaxWindow` changes the limit.
  * The root package, `hist`, and `live` are now built for `js/wasm` in CI, and the reader's tests run there under Node (`task cross-wasm`). A test holds that the root package imports no networking, HTTP, terminal, Arrow, or Parquet code.
  * Add `dbn-go-wasm-bench`, a development tool that measures DBN decoding in a browser and collects the results, and `task wasm-size`, which reports what reading DBN adds to a WebAssembly binary.

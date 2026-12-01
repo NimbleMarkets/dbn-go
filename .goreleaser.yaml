@@ -11,6 +11,7 @@ before:
     - go mod tidy
     - go -C ./cmd/dbn-go-mcp-data mod tidy
     - go -C ./cmd/dbn-go-slurp-docs mod tidy
+    - go -C ./cmd/dbn-go-chart mod tidy
     - rm -rf completions
     - mkdir completions
     - rm -rf manpages
@@ -76,6 +77,16 @@ builds:
     dir: ./cmd/dbn-go-slurp-docs
     main: .
     binary: bin/dbn-go-slurp-docs
+    env: [CGO_ENABLED=0]
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64]
+    ldflags:
+      - -s -w -X github.com/NimbleMarkets/dbn-go/internal/version.Version=v{{.Version}}
+
+  - id: "dbn-go-chart"
+    dir: ./cmd/dbn-go-chart
+    main: .
+    binary: bin/dbn-go-chart
     env: [CGO_ENABLED=0]
     goos: [linux, darwin, windows]
     goarch: [amd64, arm64]
@@ -158,6 +169,7 @@ archives:
       - dbn-go-mcp-meta
       - dbn-go-slurp-docs
       - dbn-go-tui
+      - dbn-go-chart
     formats:
       - tar.gz
     format_overrides:
@@ -212,6 +224,7 @@ notarize:
         - dbn-go-mcp-meta
         - dbn-go-slurp-docs
         - dbn-go-tui
+        - dbn-go-chart
         - dbn-go-mcp-data-darwin-amd64
         - dbn-go-mcp-data-darwin-arm64
       sign:
@@ -246,6 +259,7 @@ brews:
       bin.install "./bin/dbn-go-mcp-meta"
       bin.install "./bin/dbn-go-slurp-docs"
       bin.install "./bin/dbn-go-tui"
+      bin.install "./bin/dbn-go-chart"
 
 homebrew_casks:
   - name: dbn-go-mcp-data

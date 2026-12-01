@@ -22,6 +22,7 @@ Key capabilities:
 ├── levels/                 # Price levels over time from MBP-1 and MBP-10 (builds for wasm)
 ├── live/                   # Live API client and replay server
 ├── cmd/                    # CLI tools
+│   ├── dbn-go-chart/       # DBN charts via flint-ntcharts (separate module, Go 1.26.8)
 │   ├── dbn-go-file/        # DBN file processing (parquet, split, etc.)
 │   ├── dbn-go-hist/        # Historical API CLI
 │   ├── dbn-go-live/        # Live feed handler

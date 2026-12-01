@@ -308,6 +308,7 @@ The source for `dbn-go-live` illustrates [using this `dbn_live` module](https://
 
 We include [some tools](./cmd/README.md) to make our lives easier. [Installation instructions](./cmd/README.md#installation)
 
+ * [`dbn-go-chart`](./cmd/README.md#dbn-go-chart): a CLI to chart DBN files in the terminal, as images, or as ECharts
  * [`dbn-go-file`](./cmd/README.md#dbn-go-file): a CLI to process DBN files
  * [`dbn-go-hist`](./cmd/README.md#dbn-go-hist): a CLI to use the Historical API
  * [`dbn-go-live`](./cmd/README.md#dbn-go-live): a simple Live API feed handler
