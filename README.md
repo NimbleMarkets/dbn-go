@@ -268,6 +268,26 @@ batch, err := player.Poll(now, 10_000, func(rec *dbn_replay.Record) error {
  * **`Source`** reads one stream and hands out its records in DBN version 3 layout whatever version the stream is, so one decoder serves every file.
  * **`InstrumentFromDefinition`** reads tick size, multiplier and currency from a definition record, and for an option its underlying, expiration, strike and side. `Instrument.Display` gives a plain form such as `NDAQ 2026-12-18 92.5 put`.
 
+### Price levels
+
+The [`levels`](https://pkg.go.dev/github.com/NimbleMarkets/dbn-go/levels) package (`dbn_levels`) samples price levels over time from market-by-price records: the best bid and offer from MBP-1, and ten levels a side from MBP-10. Those records carry the levels themselves, so nothing is built from individual orders.
+
+```go
+sampler := dbn_levels.NewSampler()
+levels, err := sampler.Apply(rec.Raw)   // in a Player's visitor, or from any scanner
+if levels != nil {                      // nil in the middle of an event
+    bid, ok := levels.BestBid()
+}
+
+best := sampler.BestAcross(instrumentID, []uint16{publisherA, publisherB})
+```
+
+ * `Sampler` keeps the latest levels each publisher showed for each instrument. `At` reads a stream up to a time and returns them as of then, and `NewChanges` iterates over the changes between two times.
+ * **Record flags are honored.** An event can span several records, and only the last, flagged `F_LAST`, shows the book as it stood. The sampler shows nothing until an event is complete.
+ * **An empty side is empty.** A side sent as an undefined price, or with a size of zero, has no quote. It is never treated as a price of zero.
+ * **`BestAcross` is not the NBBO.** It is the highest bid and lowest offer among the latest quotes of the publishers you name, each standing until that publisher replaces it. It leaves out every venue not named or not in the data, and applies no protected-quote rules. Venues quote independently, so the result can be locked or crossed; it says so with `Locked` and `Crossed` and gives the prices as they are.
+ * **Its limits are written down.** The publishers must be of one dataset, where an instrument ID means the same instrument for each. Sizes are one publisher's, not added up across a tie, and odd lots, halted instruments and books a publisher flagged as doubtful are all included. Give it `mbp-1` or `mbp-10`, not `tbbo`, which looks the same on the wire and holds only the quote before each trade.
+
 
 ## Live API
 
