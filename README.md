@@ -113,7 +113,7 @@ What it costs, measured with Go 1.27 on an Apple M5 Max (`task wasm-size`, `task
  * **Speed:** headless Chrome decodes zstd-compressed MBO at about 250 MB of DBN per second, 4.4 million records per second.  The same code runs natively at about 1,400 MB per second.
  * **Memory:** each open zstd stream holds its window, about 9 MB for a file compressed at the highest level.  A stream declares its own window and the decoder allocates it up front, so a few bytes of damaged or hostile input can ask for a lot: the reader refuses more than 128 MB, and [`dbn.WithZstdMaxWindow`](https://pkg.go.dev/github.com/NimbleMarkets/dbn-go#WithZstdMaxWindow) lowers that to what your own files use.
 
-It also builds with [TinyGo](https://tinygo.org) 0.44, where the same program is 0.66 MB (0.23 MB gzipped) and decodes about 300 MB per second in headless Chrome.  The reader's tests pass under both compilers (`task test-tinygo`).
+It also builds with [TinyGo](https://tinygo.org) 0.44 (`-gc=boehm`), where the same program is 0.74 MB (0.26 MB gzipped) and decodes about 300 MB per second in headless Chrome.  The reader's tests pass under both compilers (`task test-tinygo`).
 
 [`dbn-go-wasm-bench`](./cmd/dbn-go-wasm-bench/README.md) runs the measurement in any browser, including on a phone, with either compiler.
 

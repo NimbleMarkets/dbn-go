@@ -174,7 +174,7 @@ tasks:
     desc: 'Build the browser decode benchmark with TinyGo: its page files in bin/wasm-bench-tinygo'
     cmds:
       - mkdir -p bin/wasm-bench-tinygo
-      - tinygo build -target wasm -opt=2 -no-debug -o bin/wasm-bench-tinygo/bench.wasm ./cmd/dbn-go-wasm-bench/wasm
+      - tinygo build -target wasm -gc=boehm -opt=2 -no-debug -o bin/wasm-bench-tinygo/bench.wasm ./cmd/dbn-go-wasm-bench/wasm
       # TinyGo has its own JavaScript glue. Go's does not load a TinyGo binary.
       - cp "$(tinygo env TINYGOROOT)/targets/wasm_exec.js" bin/wasm-bench-tinygo/wasm_exec.js
       - go build -o bin/dbn-go-wasm-bench ./cmd/dbn-go-wasm-bench
@@ -188,7 +188,7 @@ tasks:
   test-tinygo:
     desc: 'Run the WebAssembly tests under TinyGo, with Node (needs tinygo; not part of task ci)'
     cmds:
-      - tinygo test -target wasm ./internal/wasmtest ./replay ./levels
+      - tinygo test -target wasm -gc=boehm ./internal/wasmtest ./replay ./levels
 
   staticcheck:
     desc: 'Run staticcheck'

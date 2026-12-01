@@ -22,30 +22,30 @@ result from Mozilla/5.0 (...) HeadlessChrome/158.0.0.0 Safari/537.36
 
 ## Run it with TinyGo
 
-The decoder also builds with [TinyGo](https://tinygo.org), which makes a much smaller binary:
+The decoder also builds with [TinyGo](https://tinygo.org) (`-gc=boehm`), which makes a much smaller binary:
 
 ```
 $ task wasm-bench-tinygo -- --chrome
 ...
-  best    0.371 s of 5 runs (median 0.377 s)
-  speed   302.1 MB/s of DBN, 5395198 records/s
-  memory  100.7 MB after the first run, 100.7 MB after the last; the binary is 0.6 MB
+  best    0.375 s of 5 runs (median 0.386 s)
+  speed   298.3 MB/s of DBN, 5327651 records/s
+  memory  58.5 MB after the first run, 58.5 MB after the last; the binary is 0.7 MB
 ```
 
 That builds into `bin/wasm-bench-tinygo` and runs the same server with `--wasm-dir` pointing there, so every flag below works the same way. On one machine, on the same input, in headless Chrome 158:
 
-| | Go 1.27 | TinyGo 0.44 `-opt=2` | TinyGo 0.44 `-opt=z` |
+| | Go 1.27 | TinyGo 0.44 `-gc=boehm -opt=2` | TinyGo 0.44 `-gc=boehm -opt=z` |
 | --- | --- | --- | --- |
-| Binary | 3.98 MB | 0.63 MB | 0.46 MB |
-| Binary, gzipped | 1.11 MB | 0.22 MB | 0.17 MB |
-| Decode speed | 244 MB/s | 302 MB/s | 253 MB/s |
-| Records per second | 4.4 million | 5.4 million | 4.5 million |
-| Memory, 40 MB input, first run | 54 MB | 101 MB | 101 MB |
-| Memory, 40 MB input, fifth run | 91 MB | 101 MB | 101 MB |
-| Memory, 10 MB input, first run | 24 MB | 25 MB | |
-| Memory, 10 MB input, fifth run | 51 MB | 25 MB | |
+| Binary | 3.98 MB | 0.70 MB | 0.54 MB |
+| Binary, gzipped | 1.11 MB | 0.24 MB | 0.19 MB |
+| Decode speed | 244 MB/s | 298 MB/s | 252 MB/s |
+| Records per second | 4.4 million | 5.3 million | 4.5 million |
+| Memory, 40 MB input, first run | 54 MB | 59 MB | 59 MB |
+| Memory, 40 MB input, fifth run | 91 MB | 59 MB | 59 MB |
+| Memory, 10 MB input, first run | 24 MB | 24 MB | |
+| Memory, 10 MB input, fifth run | 51 MB | 24 MB | |
 
-TinyGo's memory does not grow from run to run: it collects the previous run's garbage before it asks for more. It grows its heap in larger steps, though, so holding one 40 MB file costs it more than it costs Go.
+With `-gc=boehm`, TinyGo collects the previous run's garbage before it asks for more memory, so the 40 MB input stays at 59 MB from the first run through the fifth (TinyGo's default `precise` collector jumps to 101 MB on the first run).
 
 Which build decodes faster depends on the browser. In Safari 27 on the same machine the order is the other way round:
 

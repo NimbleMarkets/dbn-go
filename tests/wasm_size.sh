@@ -26,12 +26,12 @@ zipped() { gzip -9 -c "$1" | wc -c | tr -d ' '; }
 
 # report TITLE PREFIX prints the sizes of the three binaries named PREFIX-*.wasm.
 report() {
-    printf '%-28s %12s %12s\n' "$1" "raw bytes" "gzip -9"
+    printf '%-35s %12s %12s\n' "$1" "raw bytes" "gzip -9"
     for name in empty fmt reader; do
-        printf '%-28s %12d %12d\n' "$name" "$(raw "$out/$2-$name.wasm")" "$(zipped "$out/$2-$name.wasm")"
+        printf '%-35s %12d %12d\n' "$name" "$(raw "$out/$2-$name.wasm")" "$(zipped "$out/$2-$name.wasm")"
     done
     for base in empty fmt; do
-        printf '%-28s %12d %12d\n' "reader adds over $base" \
+        printf '%-35s %12d %12d\n' "reader adds over $base" \
             "$(( $(raw "$out/$2-reader.wasm") - $(raw "$out/$2-$base.wasm") ))" \
             "$(( $(zipped "$out/$2-reader.wasm") - $(zipped "$out/$2-$base.wasm") ))"
     done
@@ -44,8 +44,8 @@ report "Go, js/wasm" go
 
 if command -v tinygo > /dev/null; then
     for name in empty fmt reader; do
-        tinygo build -target wasm -opt=2 -no-debug -o "$out/tinygo-$name.wasm" "./internal/wasmtest/size/$name"
+        tinygo build -target wasm -gc=boehm -opt=2 -no-debug -o "$out/tinygo-$name.wasm" "./internal/wasmtest/size/$name"
     done
     echo
-    report "TinyGo, -opt=2 -no-debug" tinygo
+    report "TinyGo, -gc=boehm -opt=2 -no-debug" tinygo
 fi
