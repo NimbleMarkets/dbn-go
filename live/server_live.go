@@ -729,6 +729,9 @@ func (s *streamSession) startSession(queued []controlItem) error {
 	}
 
 	s.srv.notifyClientStarted()
+	// From here the session receives what is published. Whoever feeds the
+	// stream can wait for this line before sending what a client must not miss.
+	s.srv.cfg.Logger.Debug("[StreamServer] session started", "session_id", s.id)
 	return nil
 }
 

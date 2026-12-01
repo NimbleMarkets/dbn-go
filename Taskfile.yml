@@ -352,6 +352,7 @@ tasks:
     deps: [build-dbn-go-file, build-dbn-go-live, build-dbn-go-live-server]
     cmds:
       - DBN_GO_FILE=./bin/dbn-go-file DBN_GO_LIVE=./bin/dbn-go-live DBN_GO_LIVE_SERVER=./bin/dbn-go-live-server ./tests/exercise_dbn-go-live-server.sh
+      - DBN_GO_FILE=./bin/dbn-go-file DBN_GO_LIVE=./bin/dbn-go-live DBN_GO_LIVE_SERVER=./bin/dbn-go-live-server ./tests/exercise_dbn-go-live-server-clients.sh
 
   build-dbn-go-mcp-meta:
     desc: 'Build dbn-go-mcp-meta'

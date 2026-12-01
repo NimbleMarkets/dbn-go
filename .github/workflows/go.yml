@@ -45,6 +45,7 @@ jobs:
         go build -o bin/dbn-go-live ./cmd/dbn-go-live
         go build -o bin/dbn-go-live-server ./cmd/dbn-go-live-server
         ./tests/exercise_dbn-go-live-server.sh > /dev/null
+        ./tests/exercise_dbn-go-live-server-clients.sh > /dev/null
 
     - name: Integration Tests
       if: ${{ env.DATABENTO_API_KEY != '' }}
