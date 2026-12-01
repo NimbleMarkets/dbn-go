@@ -239,16 +239,38 @@ var _ = Describe("DbnScanner", func() {
 			Expect(dbn.TrimNullBytes(r0.RawSymbol[:])).To(Equal("MSFT"))
 		})
 
-		It("should error on V1 definition via Visit", func() {
+		It("should upgrade V1 definition to V3 via Visit", func() {
 			reader, closer, err := dbn.MakeCompressedReader("./tests/data/test_data.definition.v1.dbn.zst", false)
 			Expect(err).To(BeNil())
 			defer closer.Close()
 
 			scanner := dbn.NewDbnScanner(reader)
 			visitor := &capturingVisitor{}
-			err = visitAll(scanner, visitor)
-			Expect(err).To(HaveOccurred())
-			Expect(err.Error()).To(ContainSubstring("V1"))
+			Expect(visitAll(scanner, visitor)).To(Succeed())
+
+			metadata, _ := scanner.Metadata()
+			Expect(metadata.VersionNum).To(Equal(uint8(dbn.HeaderVersion1)))
+			Expect(visitor.Defs).To(HaveLen(2))
+
+			r0 := visitor.Defs[0]
+			Expect(r0.Header.Length).To(Equal(uint8(dbn.InstrumentDefMsgV3_Size / 4)))
+			Expect(r0.Header.InstrumentID).To(Equal(uint32(6819)))
+			Expect(r0.TsRecv).To(Equal(uint64(1633331241618029519)))
+			Expect(r0.RawInstrumentID).To(Equal(uint64(2147483647)))
+			Expect(r0.DisplayFactor).To(Equal(int64(100000000000000)))
+			Expect(r0.InstrumentClass).To(Equal(uint8('K')))
+			Expect(r0.MatchAlgorithm).To(Equal(uint8('F')))
+			// The 22-byte symbol and 7-byte asset are copied into longer fields
+			Expect(dbn.TrimNullBytes(r0.RawSymbol[:])).To(Equal("MSFT"))
+			Expect(r0.RawSymbol[22:]).To(Equal(make([]byte, len(r0.RawSymbol)-22)))
+			Expect(r0.Asset[7:]).To(Equal(make([]byte, len(r0.Asset)-7)))
+			// V3-only leg fields are zero-valued after upgrade
+			Expect(r0.LegPrice).To(Equal(int64(0)))
+			Expect(r0.LegCount).To(Equal(uint16(0)))
+
+			r1 := visitor.Defs[1]
+			Expect(r1.Header.InstrumentID).To(Equal(uint32(6830)))
+			Expect(dbn.TrimNullBytes(r1.RawSymbol[:])).To(Equal("MSFT"))
 		})
 	})
 

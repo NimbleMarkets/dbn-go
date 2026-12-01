@@ -20,7 +20,6 @@ var (
 	ErrInvalidSymbolMappingRange = fmt.Errorf("invalid symbol mapping range")
 	ErrInvalidSymbolMappingDate  = fmt.Errorf("invalid symbol mapping date")
 	ErrMetadataTooLarge          = fmt.Errorf("metadata length exceeds MaxMetadataLength")
-	ErrUnsupportedV1Definition   = fmt.Errorf("unsupported v1 instrument definition")
 	ErrNilRecordSource           = fmt.Errorf("nil record source")
 )
 

@@ -241,7 +241,7 @@ $ docker run -it --rm \
 
 Point any Live client at it, such as `dbn-go-live`, `dbn_live.LiveClient`, or Databento's official Python, Rust, and C++ clients, to test your code without a real gateway.  It does not need a Databento account and does not incur billing.
 
-Files and streams can be plain or zstd-compressed DBN (v1, v2, or v3; v1 files with instrument definitions are rejected).  The server always sends DBN v3.
+Files and streams can be plain or zstd-compressed DBN (v1, v2, or v3).  The server always sends DBN v3.
 
 In `replay` mode, each file must hold a single schema; records from many files and subscriptions are merged by timestamp.  Files with a mixed schema, such as anything recorded from the Live API (including `dbn-go-live -o out.dbn` output), are not routable in `replay` mode (split them by schema first, or serve them with `dbn-go-live-server stream`, which routes by record `RType` and resolves in-band `SymbolMappingMsg` records).
 

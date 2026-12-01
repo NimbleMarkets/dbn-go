@@ -52,7 +52,6 @@ type fileIndex struct {
 // spelling seen) and sorted so the index is deterministic.
 // It is an error for a pattern to match nothing, or for a file to be
 // unreadable; such errors wrap the offending pattern or path.
-// Version 1 instrument definition files are rejected with dbn.ErrUnsupportedV1Definition.
 func newFileIndex(patterns []string) (*fileIndex, error) {
 	seen := map[string]struct{}{}
 	var paths []string
@@ -111,9 +110,6 @@ func indexFile(path string) (*dbn.Metadata, fileTimeline, error) {
 	meta, err := scanner.Metadata()
 	if err != nil {
 		return nil, tl, err
-	}
-	if meta.Schema == dbn.Schema_Definition && meta.VersionNum == dbn.HeaderVersion1 {
-		return nil, tl, dbn.ErrUnsupportedV1Definition
 	}
 
 	endUsable := meta.End != dbn.UNDEF_TIMESTAMP && meta.End != 0

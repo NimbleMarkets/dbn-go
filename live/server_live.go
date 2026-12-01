@@ -492,9 +492,6 @@ func (s *StreamServer) PrepareReader(r io.Reader) (*dbn.DbnScanner, *dbn.Metadat
 	if err != nil {
 		return nil, nil, err
 	}
-	if meta.VersionNum == dbn.HeaderVersion1 && meta.Schema == dbn.Schema_Definition {
-		return nil, nil, dbn.ErrUnsupportedV1Definition
-	}
 	s.LoadMetadata(meta)
 	return scanner, meta, nil
 }

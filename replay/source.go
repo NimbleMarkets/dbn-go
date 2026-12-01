@@ -84,8 +84,7 @@ func (s *Source) Next() bool {
 //
 // Trades, quotes, book updates and bars are laid out the same in every DBN
 // version; statistics, definitions and symbol mappings from an older stream
-// are re-encoded here. A version 1 definition cannot be, and stops the source
-// with dbn.ErrUnsupportedV1Definition.
+// are re-encoded here.
 func (s *Source) GetLastRecord() []byte { return s.record }
 
 // Error returns io.EOF at a clean end of the stream, the error that stopped

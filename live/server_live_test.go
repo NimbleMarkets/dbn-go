@@ -242,6 +242,20 @@ var _ = Describe("StreamServer", func() {
 		Expect(nqRecs[0].Open).To(Equal(int64(12000_000000000)))
 	})
 
+	It("prepares a version 1 definition stream", func() {
+		srv, _ := startStreamServer(dbn_live.StreamConfig{AtEnd: dbn_live.AtEndClose})
+
+		reader, closer, err := dbn.MakeCompressedReader("../tests/data/test_data.definition.v1.dbn.zst", false)
+		Expect(err).ToNot(HaveOccurred())
+		defer closer.Close()
+
+		scanner, meta, err := srv.PrepareReader(reader)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(meta.VersionNum).To(Equal(uint8(dbn.HeaderVersion1)))
+		Expect(meta.Schema).To(Equal(dbn.Schema_Definition))
+		Expect(scanner.Next()).To(BeTrue())
+	})
+
 	It("streams a DBN reader with WaitForClient and AtEndClose", func() {
 		srv, addr := startStreamServer(dbn_live.StreamConfig{
 			AtEnd:         dbn_live.AtEndClose,

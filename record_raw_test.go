@@ -221,12 +221,22 @@ var _ = Describe("raw records", func() {
 		Expect(got).To(Equal(*want))
 	})
 
-	It("LastRecordV3 rejects v1 definitions", func() {
+	It("LastRecordV3 upgrades v1 definitions", func() {
 		scanner, closer := openRawFixture("test_data.definition.v1.dbn.zst")
 		defer closer.Close()
-		Expect(scanner.Next()).To(BeTrue())
-		_, err := scanner.LastRecordV3(nil)
-		Expect(errors.Is(err, dbn.ErrUnsupportedV1Definition)).To(BeTrue())
+		count := 0
+		for scanner.Next() {
+			out, err := scanner.LastRecordV3(nil)
+			Expect(err).To(BeNil())
+			Expect(out).To(HaveLen(dbn.InstrumentDefMsgV3_Size))
+			Expect(out[0]).To(Equal(byte(dbn.InstrumentDefMsgV3_Size / 4)))
+			var got dbn.InstrumentDefMsgV3
+			Expect(got.Fill_Raw(out)).To(Succeed())
+			Expect(dbn.TrimNullBytes(got.RawSymbol[:])).To(Equal("MSFT"))
+			Expect(got.InstrumentClass).To(Equal(uint8('K')))
+			count++
+		}
+		Expect(count).To(Equal(2))
 	})
 
 	It("LastRecordV3 upgrades v1 symbol mapping, error and system records", func() {

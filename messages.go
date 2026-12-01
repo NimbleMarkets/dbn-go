@@ -7,8 +7,6 @@
 
 package dbn
 
-import "fmt"
-
 /////////////////////////////////////////////////////////////////////////////
 // Version-aware decoders for records that differ across DBN versions.
 // These convert V1/V2 records up to the V3 layout (the canonical type).
@@ -112,17 +110,29 @@ func DecodeStatMsg(metadata *Metadata, body []byte) (*StatMsgV3, error) {
 	}
 }
 
-// decodeInstrumentDefMsg decodes an InstrumentDefMsg, upgrading from V2 if needed.
-// V1 instrument definitions (22-byte symbols) are not supported.
+// DecodeInstrumentDefMsg decodes an InstrumentDefMsg from the first size bytes
+// of body, upgrading it from V1 or V2 if needed.
+// V1 has 22-byte symbols, and reserved bytes among its fields that V2 closed up.
 // V2 has a different field layout (uint32 RawInstrumentID, extra fields removed in V3).
 // V3 has uint64 RawInstrumentID and multi-leg strategy fields.
+//
+// An upgrade carries every field V3 kept. The four it dropped (the trading
+// reference price and date, the trading status and the settlement price type)
+// are not carried, and the leg fields it added are zero.
 func DecodeInstrumentDefMsg(metadata *Metadata, body []byte, size int) (*InstrumentDefMsgV3, error) {
 	if metadata == nil {
 		return nil, ErrNoMetadata
 	}
+	if size < 0 || size > len(body) {
+		return nil, unexpectedBytesError(len(body), size)
+	}
 	switch metadata.VersionNum {
 	case HeaderVersion1:
-		return nil, fmt.Errorf("InstrumentDefMsg V1 (22-byte symbols) is not supported")
+		var v1 InstrumentDefMsgV1
+		if err := v1.Fill_Raw(body[:size]); err != nil {
+			return nil, err
+		}
+		return instrumentDefV1ToV3(&v1), nil
 	case HeaderVersion2:
 		var v2 InstrumentDefMsgV2
 		if err := v2.Fill_Raw(body[:size]); err != nil {

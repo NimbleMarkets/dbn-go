@@ -103,7 +103,6 @@ func ShiftRecordTimestamps(raw []byte, offsetNs int64) {
 // to DBN v3 layout, to `dst` and returns the result.
 // Only Stat, InstrumentDef, SymbolMapping, Error and System records are re-encoded
 // (upgrading older versions); all others are copied as raw bytes.
-// A v1 InstrumentDef returns ErrUnsupportedV1Definition.
 func UpgradeRecordToV3(dst []byte, raw []byte, version uint8) ([]byte, error) {
 	return upgradeRecordToV3(dst, raw, version, false)
 }
@@ -144,9 +143,6 @@ func upgradeRecordToV3(dst []byte, raw []byte, version uint8, tsOut bool) ([]byt
 		msg.Header.Length = StatMsgV3_Size / 4
 		return AppendRecord(dst, msg)
 	case RType_InstrumentDef:
-		if version == HeaderVersion1 {
-			return dst, ErrUnsupportedV1Definition
-		}
 		msg, err := DecodeInstrumentDefMsg(&meta, raw, recordLen)
 		if err != nil {
 			return dst, err
@@ -187,7 +183,6 @@ func upgradeRecordToV3(dst []byte, raw []byte, version uint8, tsOut bool) ([]byt
 // and returns the result.
 // Only Stat, InstrumentDef, SymbolMapping, Error and System records are re-encoded
 // (upgrading older versions); all others are copied as raw bytes.
-// A v1 InstrumentDef returns ErrUnsupportedV1Definition.
 func (s *DbnScanner) LastRecordV3(dst []byte) ([]byte, error) {
 	if s.lastSize <= RHeader_Size {
 		return dst, ErrNoRecord

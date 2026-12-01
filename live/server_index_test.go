@@ -3,7 +3,6 @@
 package dbn_live
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 
@@ -105,11 +104,34 @@ var _ = Describe("fileIndex", func() {
 		Expect(err.Error()).To(ContainSubstring(bad))
 	})
 
-	It("rejects v1 definition files", func() {
-		path := "../tests/data/test_data.definition.v1.dbn.zst"
-		_, err := newFileIndex([]string{path})
-		Expect(errors.Is(err, dbn.ErrUnsupportedV1Definition)).To(BeTrue())
-		Expect(err.Error()).To(ContainSubstring(path))
+	It("indexes v1 definition files and replays them as version 3", func() {
+		v1, err := newFileIndex([]string{"../tests/data/test_data.definition.v1.dbn.zst"})
+		Expect(err).ToNot(HaveOccurred())
+		files := v1.files("XNAS.ITCH", dbn.Schema_Definition)
+		Expect(files).To(HaveLen(1))
+		Expect(files[0].Meta.VersionNum).To(Equal(uint8(dbn.HeaderVersion1)))
+
+		// The version 2 file holds the same two records, so it has the same timeline.
+		v2, err := newFileIndex([]string{"../tests/data/test_data.definition.v2.dbn.zst"})
+		Expect(err).ToNot(HaveOccurred())
+		first1, last1 := v1.timeline("XNAS.ITCH")
+		first2, last2 := v2.timeline("XNAS.ITCH")
+		Expect(first1).ToNot(BeZero())
+		Expect([]uint64{first1, last1}).To(Equal([]uint64{first2, last2}))
+
+		src := newFileSource(files, nil, nil, 0, 0, nil)
+		count := 0
+		for src.Next() {
+			rec := src.GetLastRecord()
+			Expect(rec).To(HaveLen(dbn.InstrumentDefMsgV3_Size))
+			var def dbn.InstrumentDefMsgV3
+			Expect(def.Fill_Raw(rec)).To(Succeed())
+			Expect(def.Header.Length).To(Equal(uint8(dbn.InstrumentDefMsgV3_Size / 4)))
+			Expect(dbn.TrimNullBytes(def.RawSymbol[:])).To(Equal("MSFT"))
+			count++
+		}
+		Expect(src.Error()).ToNot(HaveOccurred())
+		Expect(count).To(Equal(2))
 	})
 
 	It("de-duplicates the same file spelled differently", func() {
