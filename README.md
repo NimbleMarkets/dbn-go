@@ -205,6 +205,21 @@ if err := binary.Write(file, binary.LittleEndian, record); err != nil {
 
 Records in DBN format are binary-encoded with all numeric values in little-endian byte order. The [`RHeader`](https://pkg.go.dev/github.com/NimbleMarkets/dbn-go#RHeader) is the first 16 bytes of every record, with its `Length` field indicating the record size in 32-bit words (including the header). See [`structs.go`](./structs.go) for the binary layout of each message type.
 
+### Cutting a DBN stream down
+
+[`Trim`](https://pkg.go.dev/github.com/NimbleMarkets/dbn-go#Trim) copies part of a DBN stream to a new one: the records inside a time window, for some symbols, from some publishers. Record bytes are copied unchanged and the output keeps the source's DBN version, so nothing is re-encoded. The metadata is rewritten to be true of what was kept: its time range, symbols and symbol mappings.
+
+```go
+result, err := dbn.Trim(out, in, dbn.TrimSpec{
+    Start:      uint64(from.UnixNano()),
+    End:        uint64(to.UnixNano()),
+    Symbols:    []string{"NDAQ"},
+    Publishers: []uint16{2},
+})
+```
+
+The output depends only on the records kept, not on how much more the source held, so the same cut of a day's file and of a week's file gives the same bytes.
+
 
 ## Historical API
 
@@ -216,6 +231,8 @@ schemas, err := dbn_hist.ListSchemas(databentoApiKey, "EQUS.MINI")
 ```
 
 The source for `dbn-go-hist` illustrates [using this `dbn_hist` module](https://github.com/NimbleMarkets/dbn-go/blob/main/cmd/dbn-go-hist/main.go#L104).
+
+`GetRange` returns a whole response in memory. For one too large for that, such as a day of MBO, `GetRangeToWriter` copies the response to an `io.Writer` as it arrives.
 
 
 ## Live API

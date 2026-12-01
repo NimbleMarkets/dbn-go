@@ -213,7 +213,7 @@ func requireHumanConfirmation(promptTitle string, verbName string) {
 func main() {
 	cobra.OnInitialize()
 
-	rootCmd.PersistentFlags().StringVarP(&databentoApiKey, "key", "k", "", "Databento API key (or use DATABENT_API_KEY envvar)")
+	rootCmd.PersistentFlags().StringVarP(&databentoApiKey, "key", "k", "", "Databento API key (or use DATABENTO_API_KEY envvar)")
 
 	rootCmd.AddCommand(listDatasetsCmd)
 	listDatasetsCmd.Flags().StringVarP(&startTimeArg, "start", "t", "", "Start time in ISO 8601 format")

@@ -150,7 +150,7 @@ Available Commands:
 
 Flags:
   -h, --help         help for dbn-go-hist
-  -k, --key string   Databento API key (or use DATABENT_API_KEY envvar)
+  -k, --key string   Databento API key (or use DATABENTO_API_KEY envvar)
   -v, --version      version for dbn-go-hist
 
 Use "dbn-go-hist [command] --help" for more information about a command.
