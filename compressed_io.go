@@ -58,7 +58,8 @@ func MakeCompressedWriter(filename string, useZstd bool) (io.Writer, func(), err
 
 ///////////////////////////////////////////////////////////////////////////////
 
-// Returns a io.Reader for the given filename, or os.Stdout if filename is "-". Also returns a closing function to defer.
+// Returns a io.Reader for the given filename, or os.Stdin if filename is "-". Also returns a closing function to defer.
+// For os.Stdin the closer does nothing: standard input is left open.
 // If the filename ends in ".zst" or ".zstd", or if useZstd is true, the reader will zstd-decompress the input.
 func MakeCompressedReader(filename string, useZstd bool) (io.Reader, io.Closer, error) {
 	var reader io.Reader
@@ -71,7 +72,7 @@ func MakeCompressedReader(filename string, useZstd bool) (io.Reader, io.Closer, 
 			return nil, nil, err
 		}
 	} else {
-		reader, closer = os.Stdin, nil
+		reader, closer = os.Stdin, io.NopCloser(os.Stdin)
 	}
 
 	var err error
