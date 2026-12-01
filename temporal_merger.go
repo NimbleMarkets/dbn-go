@@ -93,7 +93,7 @@ func (o MergeOrder) KeyOf(raw []byte) uint64 {
 // The records are raw bytes, and the merger does not upgrade or modify them.
 // Sources can be added between calls to Next.
 //
-// A source is not advanced until the following call to Next (or PeekTs),
+// A source is not advanced until the following call to Next (or PeekTs or PeekRecord),
 // so a reused scanner buffer stays valid while the caller holds the last record.
 //
 // Usage:
@@ -227,8 +227,20 @@ func (m *TemporalMerger) PeekTs() (uint64, bool) {
 	return m.heap[0].ts, true
 }
 
+// PeekRecord returns the exact bytes of the next record without consuming it,
+// or nil if there is none. Like PeekTs it advances the previously emitted
+// source, so it invalidates the bytes from the last GetLastRecord. The bytes
+// it returns are those the following Next gives.
+func (m *TemporalMerger) PeekRecord() []byte {
+	if _, ok := m.PeekTs(); !ok {
+		return nil
+	}
+	raw := m.sources[m.heap[0].idx].GetLastRecord()
+	return raw[:4*int(raw[0])]
+}
+
 // GetLastRecord returns the exact bytes of the record found by the last Next,
-// valid until the next call to Next or PeekTs.
+// valid until the next call to Next, PeekTs or PeekRecord.
 func (m *TemporalMerger) GetLastRecord() []byte {
 	return m.lastRec
 }
