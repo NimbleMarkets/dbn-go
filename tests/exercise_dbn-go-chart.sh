@@ -186,4 +186,18 @@ expect_out '^dbn-go-chart version '
 expect_out 'revision:'
 expect_out 'go version:'
 
+###############################################################################
+# Every flag the command has is documented. Only the names are compared: how
+# the help text is laid out changes with the flag library.
+
+: >"${ERR}"
+flags=$("${DBN_GO_CHART}" --help | sed -n '/^Flags:$/,$p' | grep -o -e '--[a-z][a-z-]*' | sort -u)
+[ "$(echo "${flags}" | wc -l | tr -d ' ')" -ge 20 ] || fail "dbn-go-chart --help lists too few flags"
+for doc in cmd/README.md docs/hugo/content/dbn-go-chart/_index.md; do
+    echo "$ dbn-go-chart --help   (flags looked for in ${doc})"
+    for flag in ${flags}; do
+        grep -q -e "${flag}" "${doc}" || fail "${doc} does not mention ${flag}"
+    done
+done
+
 echo "OK: ${charted} sample files charted, with every file format, filter and failure checked"

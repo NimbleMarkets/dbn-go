@@ -36,7 +36,7 @@ These tools are available as:
 
  * Built-from-source to the `./bin` folder with the command `task go-build` (install [Taskfile](https://taskfile.dev)).  
 
- * `go install` for the tools in the root module, e.g. `go install github.com/NimbleMarkets/dbn-go/cmd/dbn-go-hist@latest`.  `dbn-go-mcp-data` and `dbn-go-slurp-docs` are separate Go modules and cannot be installed with `go install`; use the release binaries, Homebrew, or build from source.
+ * `go install` for the tools in the root module, e.g. `go install github.com/NimbleMarkets/dbn-go/cmd/dbn-go-hist@latest`.  `dbn-go-chart`, `dbn-go-mcp-data` and `dbn-go-slurp-docs` are separate Go modules and cannot be installed with `go install`; use the release binaries, Homebrew, or build from source.
 
 ----
 
@@ -56,6 +56,8 @@ Output formats (`--format/-f`):
 In the interactive viewer, `r` toggles text/raster rendering, `g` toggles Kitty graphics/glyphs, and `q` quits.
 
 Choose the records with `--symbol/-s`, `--instrument-id/-i`, `--start`, `--end`, `--limit/-n`, and `--trades`.  Times are RFC 3339, `YYYY-MM-DD`, or epoch nanoseconds, in UTC unless zoned.  Records are indexed by `ts_recv` where they have one (as Databento's DataFrames are), else `ts_event`.  Choose what to plot with `--field/-F` (e.g. `-F mid,spread`) and `--chart candle|line`.  Long series are downsampled (candles merged) to `--max-points` per series.  With `--volume/-V`, ECharts candlesticks get a volume panel, and the tooltip shows each bar's volume; the terminal renderers have no volume panel yet.
+
+A file name of `-` reads standard input; add `--zstd/-z` when it is compressed.  When there is nothing to chart, the command says why: the file has no records, its records are of a kind that is not charted (such as instrument definitions), or the filters matched nothing, in which case it names the symbols and the span of time the file does have.
 
 ```
 $ dbn-go-chart --help
@@ -87,26 +89,26 @@ Examples:
   dbn-go-chart -f echarts -o chart.html -s ESM4 --volume ohlcv-1h.dbn
 
 Flags:
-  -c, --chart string          Chart type: auto, candle, or line (default "auto")
-      --end string            Only chart records before this time (RFC 3339, YYYY-MM-DD, or epoch nanoseconds; UTC if no zone)
-  -F, --field strings         Fields to plot as lines: price, size, bid, ask, mid, spread, bid_sz, ask_sz, open, high, low, close, volume, ref_price, quantity (default depends on the schema)
-  -f, --format string         Output format: glyph (terminal text chart), raster (terminal image or PNG), echarts (HTML/JS/JSON), flint (flint chart JSON) (default "glyph")
-  -H, --height int            Chart height: cells for terminal output, pixels for PNG and ECharts (default: terminal size, or 700)
-  -h, --help                  help for dbn-go-chart
-  -i, --instrument-id uints   Only chart these instrument IDs; repeatable or comma-separated (default [])
-  -n, --limit int             Stop after this many matching records (0 is no limit)
-      --max-points int        Downsample lines (or merge candles) beyond this many points per series (default 2000; 20000 for echarts; -1 is no limit)
-  -o, --output string         Output file; '-' is stdout. raster writes a PNG; echarts writes HTML, or JS/JSON by .js/.json suffix
-  -p, --print                 Print the chart once instead of opening the interactive viewer
-      --start string          Only chart records at or after this time (RFC 3339, YYYY-MM-DD, or epoch nanoseconds; UTC if no zone)
-  -s, --symbol strings        Only chart these symbols (or instrument IDs); repeatable or comma-separated
-  -t, --title string          Chart title (default describes the data)
-      --trades                Only chart trade events (Action 'T') of MBO and MBP records
-  -v, --verbose               Verbose output
-      --version               version for dbn-go-chart
-  -V, --volume                Add a volume panel under candlesticks, with volume in the tooltip (echarts output)
-  -W, --width int             Chart width: cells for terminal output, pixels for PNG and ECharts (default: terminal size, or 1200)
-  -z, --zstd                  Input is zstd (useful for handling zstd on stdin)
+  -c, --chart string           Chart type: auto, candle, or line (default "auto")
+      --end string             Only chart records before this time (RFC 3339, YYYY-MM-DD, or epoch nanoseconds; UTC if no zone)
+  -F, --field strings          Fields to plot as lines: price, size, bid, ask, mid, spread, bid_sz, ask_sz, open, high, low, close, volume, ref_price, quantity (default depends on the schema)
+  -f, --format string          Output format: glyph (terminal text chart), raster (terminal image or PNG), echarts (HTML/JS/JSON), flint (flint chart JSON) (default "glyph")
+  -H, --height int             Chart height: cells for terminal output, pixels for PNG and ECharts (default: terminal size, or 700)
+  -h, --help[=true|false]      help for dbn-go-chart
+  -i, --instrument-id uints    Only chart these instrument IDs; repeatable or comma-separated (default [])
+  -n, --limit int              Stop after this many matching records (0 is no limit)
+      --max-points int         Downsample lines (or merge candles) beyond this many points per series (default 2000; 20000 for echarts; -1 is no limit)
+  -o, --output string          Output file; '-' is stdout. raster writes a PNG; echarts writes HTML, or JS/JSON by .js/.json suffix
+  -p, --print[=true|false]     Print the chart once instead of opening the interactive viewer
+      --start string           Only chart records at or after this time (RFC 3339, YYYY-MM-DD, or epoch nanoseconds; UTC if no zone)
+  -s, --symbol strings         Only chart these symbols (or instrument IDs); repeatable or comma-separated
+  -t, --title string           Chart title (default describes the data)
+      --trades[=true|false]    Only chart trade events (Action 'T') of MBO and MBP records
+  -v, --verbose[=true|false]   Verbose output
+      --version[=true|false]   version for dbn-go-chart
+  -V, --volume[=true|false]    Add a volume panel under candlesticks, with volume in the tooltip (echarts output)
+  -W, --width int              Chart width: cells for terminal output, pixels for PNG and ECharts (default: terminal size, or 1200)
+  -z, --zstd[=true|false]      Input is zstd (useful for handling zstd on stdin)
 ```
 
 ----

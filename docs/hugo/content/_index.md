@@ -11,6 +11,7 @@ type: docs
 
 * [**dbn-go-hist**]({{< relref "/dbn-go-hist" >}}): CLI for the Databento Historical API
 * [**dbn-go-file**]({{< relref "/dbn-go-file" >}}): CLI to process DBN files (parquet, split, metadata)
+* [**dbn-go-chart**]({{< relref "/dbn-go-chart" >}}): CLI to chart DBN files in the terminal, as images, or as web pages
 * **dbn-go-live**: Live API feed handler
 * **dbn-go-live-server**: Local Live API server that replays DBN files for testing
 * [**dbn-go-mcp-meta**]({{< relref "/dbn-go-mcp-meta" >}}): Metadata-only MCP server for Databento (no billing, no CGO)
