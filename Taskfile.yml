@@ -47,6 +47,7 @@ tasks:
       - test-dbn-go-file
       - test-dbn-go-hist
       - test-dbn-go-live-server
+      - test-dbn-go-chart
 
   test-files:
     desc: 'Test datafiles through dbn-go-file'
@@ -223,7 +224,7 @@ tasks:
       - task fmt-check go-tidy-check go-verify test-race vet cross-windows cross-wasm staticcheck vulncheck
       # A preceding workspace build may have the same sources and version.
       - task --force build
-      - task test-mcp docs-check test-dbn-go-live-server
+      - task test-mcp docs-check test-dbn-go-live-server test-dbn-go-chart
 
   go-update:
     desc: 'Update Go dependencies'
@@ -427,6 +428,12 @@ tasks:
       - bin/dbn-go-chart
     cmds:
       - go -C ./cmd/dbn-go-chart build -o ../../bin/dbn-go-chart .
+
+  test-dbn-go-chart:
+    desc: 'Test dbn-go-chart'
+    deps: [build-dbn-go-chart]
+    cmds:
+      - DBN_GO_CHART=./bin/dbn-go-chart ./tests/exercise_dbn-go-chart.sh > /dev/null
 
   go-test:
     desc: 'Test Go (offline-safe)'

@@ -49,6 +49,11 @@ jobs:
         ./tests/exercise_dbn-go-live-server.sh > /dev/null
         ./tests/exercise_dbn-go-live-server-clients.sh > /dev/null
 
+    - name: Chart Exercise
+      run: |
+        go -C ./cmd/dbn-go-chart build -o ../../bin/dbn-go-chart .
+        ./tests/exercise_dbn-go-chart.sh > /dev/null
+
     - name: Integration Tests
       if: ${{ env.DATABENTO_API_KEY != '' }}
       env:
