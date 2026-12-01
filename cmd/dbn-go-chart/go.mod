@@ -10,6 +10,7 @@ require (
 	github.com/NimbleMarkets/flint-ntcharts v0.3.1
 	github.com/charmbracelet/x/term v0.2.2
 	github.com/spf13/cobra v1.10.2
+	nimbleterminal.dev/ntshim v0.6.1
 )
 
 require (
@@ -44,3 +45,5 @@ require (
 	golang.org/x/sync v0.24.0 // indirect
 	golang.org/x/sys v0.49.0 // indirect
 )
+
+tool nimbleterminal.dev/ntshim/cmd/ntshim-assets

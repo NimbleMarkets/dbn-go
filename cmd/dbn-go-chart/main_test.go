@@ -1,5 +1,7 @@
 // Copyright (c) 2026 Neomantra Corp
 
+//go:build !js
+
 package main
 
 import (

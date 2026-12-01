@@ -67,7 +67,7 @@ tasks:
     desc: 'Clean all'
     cmds:
       - rm -f bin/dbn-go-file bin/dbn-go-hist bin/dbn-go-live bin/dbn-go-live-server bin/dbn-go-mcp-meta bin/dbn-go-mcp-data bin/dbn-go-tui bin/dbn-go-slurp-docs bin/dbn-go-chart
-      - rm -rf bin/dbn-go-wasm-bench bin/wasm-bench bin/wasm-bench-tinygo
+      - rm -rf bin/dbn-go-wasm-bench bin/wasm-bench bin/wasm-bench-tinygo bin/chart-web
 
   docker-build:
     desc: 'Docker build'
@@ -158,6 +158,35 @@ tasks:
       # js/wasm, so the tests that run there live in internal/wasmtest.
       - go vet -mod=readonly ./internal/wasmtest/... ./replay ./levels ./cmd/dbn-go-wasm-bench/wasm
       - go test -mod=readonly -exec "$(go env GOROOT)/lib/wasm/go_js_wasm_exec" ./internal/wasmtest ./replay ./levels
+      # dbn-go-chart builds for js/wasm as its web page.
+      - go -C ./cmd/dbn-go-chart build -mod=readonly -o /dev/null .
+      - go -C ./cmd/dbn-go-chart vet -mod=readonly .
+
+  build-chart-web:
+    desc: 'Build the dbn-go-chart web page into bin/chart-web'
+    cmds:
+      - ./cmd/dbn-go-chart/web/build.sh bin/chart-web
+
+  chart-web:
+    desc: 'Serve the dbn-go-chart web page at http://127.0.0.1:8090/ (PORT=8090)'
+    deps: [build-chart-web]
+    vars:
+      PORT: '{{.PORT | default "8090"}}'
+    cmds:
+      - echo 'Serving at http://127.0.0.1:{{.PORT}}/'
+      - python3 -m http.server {{.PORT}} --bind 127.0.0.1 -d bin/chart-web
+
+  test-chart-web:
+    desc: "Drive the dbn-go-chart web page's WebAssembly under Node"
+    deps: [build-chart-web]
+    cmds:
+      - node cmd/dbn-go-chart/web/smoke.mjs bin/chart-web tests/data
+
+  test-chart-web-browser:
+    desc: 'Open and drop files on the dbn-go-chart web page in headless Chrome (needs Chrome; not part of task ci)'
+    deps: [build-chart-web]
+    cmds:
+      - node cmd/dbn-go-chart/web/browser.mjs bin/chart-web tests/data
 
   wasm-size:
     desc: 'Report what reading DBN adds to a WebAssembly binary, raw and gzipped'
@@ -224,7 +253,7 @@ tasks:
       - task fmt-check go-tidy-check go-verify test-race vet cross-windows cross-wasm staticcheck vulncheck
       # A preceding workspace build may have the same sources and version.
       - task --force build
-      - task test-mcp docs-check test-dbn-go-live-server test-dbn-go-chart
+      - task test-mcp docs-check test-dbn-go-live-server test-dbn-go-chart test-chart-web
 
   go-update:
     desc: 'Update Go dependencies'

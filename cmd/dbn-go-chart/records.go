@@ -185,13 +185,19 @@ type loaded struct {
 	Limited  bool // true if reading stopped at filter.Limit
 
 	// What the chartable records cover, before filtering.
-	Symbols         []string // the first maxListedSymbols distinct symbols
-	Instruments     int      // number of distinct instruments
-	FirstTs, LastTs uint64   // earliest and latest index times
+	Symbols         []string      // the first maxKeptSymbols symbols, in the order met
+	SymbolCounts    []symbolCount // every symbol and how many records it has, by name
+	FirstTs, LastTs uint64        // earliest and latest index times
 }
 
-// maxListedSymbols is how many of a file's symbols are kept to describe it.
-const maxListedSymbols = 5
+// symbolCount is how many chartable records a symbol has.
+type symbolCount struct {
+	Symbol  string
+	Records int
+}
+
+// maxKeptSymbols is how many of a file's symbols are kept to describe it.
+const maxKeptSymbols = 200
 
 // loadSamples reads a DBN stream and returns the samples that match filt.
 func loadSamples(r io.Reader, filt filter) (*loaded, error) {
@@ -206,8 +212,17 @@ func loadSamples(r io.Reader, filt filter) (*loaded, error) {
 		return nil, fmt.Errorf("failed to read symbology: %w", err)
 	}
 
+	// A record belongs to the symbol its instrument goes by at the record's
+	// own time. Several instruments can go by one symbol, and one instrument
+	// by a different symbol on another day, so records are counted by symbol
+	// and not by instrument. An instrument with no symbol goes by its ID.
+	type known struct {
+		mapped string // what the symbol map gave: empty when it had nothing
+		count  *symbolCount
+	}
 	res := &loaded{Metadata: metadata}
-	seen := map[uint32]struct{}{}
+	counts := map[string]*symbolCount{}
+	lastOf := map[uint32]known{} // what each instrument last went by: most records repeat it
 	for scanner.Next() {
 		res.Records++
 		v.ok = false
@@ -219,14 +234,24 @@ func loadSamples(r io.Reader, filt filter) (*loaded, error) {
 		}
 		res.Scanned++
 		s := v.cur
-		s.Symbol = v.symbols.GetForTs(s.Ts, s.InstrumentID)
-		if _, ok := seen[s.InstrumentID]; !ok {
-			seen[s.InstrumentID] = struct{}{}
-			res.Instruments++
-			if len(res.Symbols) < maxListedSymbols {
-				res.Symbols = append(res.Symbols, displaySymbol(&s))
+		mapped := v.symbols.GetForTs(s.Ts, s.InstrumentID)
+		is, ok := lastOf[s.InstrumentID]
+		if !ok || is.mapped != mapped {
+			s.Symbol = mapped
+			name := displaySymbol(&s)
+			count := counts[name]
+			if count == nil {
+				count = &symbolCount{Symbol: name}
+				counts[name] = count
+				if len(res.Symbols) < maxKeptSymbols {
+					res.Symbols = append(res.Symbols, name)
+				}
 			}
+			is = known{mapped, count}
+			lastOf[s.InstrumentID] = is
 		}
+		s.Symbol = is.count.Symbol
+		is.count.Records++
 		if res.Scanned == 1 || s.Ts < res.FirstTs {
 			res.FirstTs = s.Ts
 		}
@@ -243,6 +268,11 @@ func loadSamples(r io.Reader, filt filter) (*loaded, error) {
 	if err := scanner.Error(); err != nil && !errors.Is(err, io.EOF) {
 		return nil, fmt.Errorf("failed to scan records: %w", err)
 	}
+
+	for _, count := range counts {
+		res.SymbolCounts = append(res.SymbolCounts, *count)
+	}
+	slices.SortFunc(res.SymbolCounts, func(a, b symbolCount) int { return strings.Compare(a.Symbol, b.Symbol) })
 	return res, nil
 }
 

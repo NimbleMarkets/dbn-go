@@ -7,6 +7,8 @@ weight: 25
 
 `dbn-go-chart` charts a [Databento DBN](https://databento.com/docs/knowledge-base/new-users/dbn-encoding) file, or a part of it. It draws in the terminal, writes a PNG, or writes a web page. It reads a file and calls no API, so it needs no API key and costs nothing.
 
+**[Try it in your browser](https://nimblemarkets.github.io/dbn-go/chart/)**: drop a DBN file on the page, or open one of its made-up samples. The file is read in your browser and is not uploaded.
+
 OHLCV records are drawn as candlesticks. Other records are drawn as lines: the bid and ask for book and BBO records, the price for trades, MBO and statistics, and the reference price for imbalances.
 
 ## Quick Start
@@ -83,7 +85,7 @@ When there is nothing to chart, the command says why: the file has no records, i
 
 ## Choosing What to Plot
 
-`--chart/-c` chooses `candle` or `line`; the default follows the records. `--field/-F` chooses the values to draw as lines: `price`, `size`, `bid`, `ask`, `mid`, `spread`, `bid_sz`, `ask_sz`, `open`, `high`, `low`, `close`, `volume`, `ref_price` and `quantity`. A file with several instruments gets a line for each. A candlestick chart shows one instrument, so pick one with `--symbol`.
+`--chart/-c` chooses `candle` or `line`; the default follows the records. `--field/-F` chooses the values to draw as lines: `price`, `size`, `bid`, `ask`, `mid`, `spread`, `bid_sz`, `ask_sz`, `open`, `high`, `low`, `close`, `volume`, `ref_price` and `quantity`. A file with several symbols gets a line for each. A candlestick chart shows one symbol, so pick one with `--symbol`. A symbol that goes by a different instrument ID from one day to the next, as a continuous contract does, is still one symbol.
 
 A long series is thinned to `--max-points` points per line, and candles are merged to as many bars. The default is 2000, or 20000 for `echarts`, and `-1` keeps every point. The command says when it has done this.
 
@@ -113,6 +115,22 @@ A long series is thinned to `--max-points` points per line, and candles are merg
   -W, --width int              Chart width: cells for terminal output, pixels for PNG and ECharts (default: terminal size, or 1200)
   -z, --zstd[=true|false]      Input is zstd (useful for handling zstd on stdin)
 ```
+
+## In the Browser
+
+[The chart page](https://nimblemarkets.github.io/dbn-go/chart/) is `dbn-go-chart` built as WebAssembly. Drop a DBN file on it, plain or zstd, or open one with the button. It reads the file in the page, so nothing leaves your machine, and it draws the chart that `-f echarts` writes. Its fields are the command's flags, and under the chart it shows the command line that draws the same thing. The symbol field lists the symbols in the file, with how many records each has.
+
+A link can open a sample at once: [`?sample=bars`](https://nimblemarkets.github.io/dbn-go/chart/?sample=bars) or [`?sample=quotes`](https://nimblemarkets.github.io/dbn-go/chart/?sample=quotes). The samples are made-up prices, not any market's.
+
+A browser tab holds the whole file in memory, so the page refuses a file over 1 GiB and stops at 500,000 records unless you raise `limit`. The command has neither limit.
+
+To serve the page yourself, from a checkout:
+
+```sh
+task chart-web        # builds bin/chart-web and serves it at http://127.0.0.1:8090/
+```
+
+`bin/chart-web` is a directory of static files that any web server can serve. The page loads Apache ECharts from a CDN, as the command's HTML output does.
 
 ## Building
 

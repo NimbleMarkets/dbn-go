@@ -57,6 +57,8 @@ In the interactive viewer, `r` toggles text/raster rendering, `g` toggles Kitty 
 
 Choose the records with `--symbol/-s`, `--instrument-id/-i`, `--start`, `--end`, `--limit/-n`, and `--trades`.  Times are RFC 3339, `YYYY-MM-DD`, or epoch nanoseconds, in UTC unless zoned.  Records are indexed by `ts_recv` where they have one (as Databento's DataFrames are), else `ts_event`.  Choose what to plot with `--field/-F` (e.g. `-F mid,spread`) and `--chart candle|line`.  Long series are downsampled (candles merged) to `--max-points` per series.  With `--volume/-V`, ECharts candlesticks get a volume panel, and the tooltip shows each bar's volume; the terminal renderers have no volume panel yet.
 
+The command also builds as WebAssembly, as [a page that charts a DBN file dropped on it](https://nimblemarkets.github.io/dbn-go/chart/).  The file is read in the browser and is not uploaded.  `task chart-web` builds the page into `bin/chart-web` and serves it locally.
+
 A file name of `-` reads standard input; add `--zstd/-z` when it is compressed.  When there is nothing to chart, the command says why: the file has no records, its records are of a kind that is not charted (such as instrument definitions), or the filters matched nothing, in which case it names the symbols and the span of time the file does have.
 
 ```

@@ -51,6 +51,15 @@ type flintChartSpec struct {
 	Title     string                    `json:"title,omitempty"`
 	Encodings map[string]map[string]any `json:"encodings"`
 	Props     map[string]any            `json:"chartProperties,omitempty"`
+	BaseSize  *flintSize                `json:"baseSize,omitempty"`
+	// CanvasSize is how far flint may grow the chart past BaseSize.
+	CanvasSize *flintSize `json:"canvasSize,omitempty"`
+}
+
+// flintSize is a chart size: pixels for the raster renderer, cells for text.
+type flintSize struct {
+	Width  int `json:"width"`
+	Height int `json:"height"`
 }
 
 func enc(fieldName string) map[string]any { return map[string]any{"field": fieldName} }
@@ -116,10 +125,10 @@ func allCandles(samples []sample) bool {
 	return true
 }
 
-// seriesKey identifies a line: one field of one instrument.
+// seriesKey identifies a line: one field of one symbol.
 type seriesKey struct {
-	iid   uint32
-	field field
+	symbol string
+	field  field
 }
 
 func buildLines(samples []sample, fields []field, maxPoints int) (*flintInput, []string, error) {
@@ -129,23 +138,22 @@ func buildLines(samples []sample, fields []field, maxPoints int) (*flintInput, [
 
 	// Count points per series to decide on a stride, and name each series.
 	counts := map[seriesKey]int{}
-	names := map[uint32]string{}
+	symbols := map[string]bool{}
 	var keys []seriesKey
 	for i := range samples {
 		s := &samples[i]
+		symbol := displaySymbol(s)
 		for _, f := range fields {
 			if !s.Has(f) {
 				continue
 			}
-			k := seriesKey{s.InstrumentID, f}
+			k := seriesKey{symbol, f}
 			if counts[k] == 0 {
 				keys = append(keys, k)
 			}
 			counts[k]++
 		}
-		if _, ok := names[s.InstrumentID]; !ok {
-			names[s.InstrumentID] = displaySymbol(s)
-		}
+		symbols[symbol] = true
 	}
 	if len(keys) == 0 {
 		return nil, nil, fmt.Errorf("the matched records have none of the fields %v", fields)
@@ -164,13 +172,13 @@ func buildLines(samples []sample, fields []field, maxPoints int) (*flintInput, [
 		}
 	}
 
-	multiSymbol := len(names) > 1
+	multiSymbol := len(symbols) > 1
 	seriesName := func(k seriesKey) string {
 		switch {
 		case multiSymbol && len(fields) > 1:
-			return names[k.iid] + " " + k.field.String()
+			return k.symbol + " " + k.field.String()
 		case multiSymbol:
-			return names[k.iid]
+			return k.symbol
 		default:
 			return k.field.String()
 		}
@@ -186,12 +194,13 @@ func buildLines(samples []sample, fields []field, maxPoints int) (*flintInput, [
 	var rows []map[string]any
 	for i := range samples {
 		s := &samples[i]
+		symbol := displaySymbol(s)
 		for _, f := range fields {
 			v, ok := s.Get(f)
 			if !ok {
 				continue
 			}
-			k := seriesKey{s.InstrumentID, f}
+			k := seriesKey{symbol, f}
 			n := seen[k]
 			seen[k]++
 			if n%stride != 0 && n != counts[k]-1 { // always keep the last point
@@ -243,6 +252,8 @@ func defaultFields(samples []sample) []field {
 	return []field{fieldPrice}
 }
 
+// displaySymbol is what a record's instrument is called: its symbol, or its
+// instrument ID where the file gives it none.
 func displaySymbol(s *sample) string {
 	if s.Symbol != "" {
 		return s.Symbol
@@ -253,19 +264,14 @@ func displaySymbol(s *sample) string {
 ///////////////////////////////////////////////////////////////////////////////
 
 func buildCandles(samples []sample, maxBars int) (*flintInput, []string, error) {
-	var iids []uint32
+	var syms []string
 	for i := range samples {
-		if !slices.Contains(iids, samples[i].InstrumentID) {
-			iids = append(iids, samples[i].InstrumentID)
+		if sym := displaySymbol(&samples[i]); len(syms) == 0 || (sym != syms[len(syms)-1] && !slices.Contains(syms, sym)) {
+			syms = append(syms, sym)
 		}
 	}
-	if len(iids) > 1 {
-		var syms []string
-		for _, iid := range iids {
-			idx := slices.IndexFunc(samples, func(s sample) bool { return s.InstrumentID == iid })
-			syms = append(syms, displaySymbol(&samples[idx]))
-		}
-		return nil, nil, fmt.Errorf("candlestick charts show one instrument, but the records have %d (%v); pick one with --symbol, or use --chart line", len(iids), syms)
+	if len(syms) > 1 {
+		return nil, nil, fmt.Errorf("candlestick charts show one symbol, but the records have %d (%v); pick one with --symbol, or use --chart line", len(syms), syms)
 	}
 
 	var notes []string

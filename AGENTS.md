@@ -22,7 +22,7 @@ Key capabilities:
 ├── levels/                 # Price levels over time from MBP-1 and MBP-10 (builds for wasm)
 ├── live/                   # Live API client and replay server
 ├── cmd/                    # CLI tools
-│   ├── dbn-go-chart/       # DBN charts via flint-ntcharts (separate module, Go 1.26.8)
+│   ├── dbn-go-chart/       # DBN charts via flint-ntcharts (separate module, Go 1.26.8); web/ is its browser page
 │   ├── dbn-go-file/        # DBN file processing (parquet, split, etc.)
 │   ├── dbn-go-hist/        # Historical API CLI
 │   ├── dbn-go-live/        # Live feed handler
@@ -73,6 +73,8 @@ go test && go test ./live
 ### WebAssembly
 
 The root package, `hist`, and `live` must keep compiling for `GOOS=js GOARCH=wasm`; `task cross-wasm` (part of `task ci`) checks that and runs `internal/wasmtest`, `replay` and `levels` under Node. Ginkgo does not compile for js/wasm, so a test that must run there uses the standard `testing` package: `replay` and `levels` use it throughout, and tests of the root package that must run there live in `internal/wasmtest`. The root package must not import networking, HTTP, terminal, Arrow, Parquet, or CLI packages (`imports_test.go`).
+
+`dbn-go-chart` also builds for js/wasm, as the chart page in `cmd/dbn-go-chart/web` (`task chart-web` serves it, `task test-chart-web` drives its WebAssembly under Node, and `task test-chart-web-browser` opens and drops files on it in headless Chrome, which `task ci` does not run). Its files without a build tag are shared by the command and the page; `main.go` and `output.go` are `!js`, and `web_js.go` is the page's entry point. The page's flint compiler comes from `nimbleterminal.dev/ntshim/flintchart`. Shared files must not import `flint-ntcharts/envelope` or anything else that reaches Bubble Tea, which does not compile for js/wasm.
 
 The same tests pass under TinyGo with `-gc=boehm` (`task test-tinygo`, not part of `task ci` because CI has no TinyGo). To keep that true, tests in those packages read their sample files from an embedded `testdata` directory, never from disk, and benchmarks live in a file tagged `!tinygo`, since TinyGo's `testing.B` has no `Loop` or `Elapsed`.
 

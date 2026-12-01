@@ -1,0 +1,468 @@
+<!doctype html>
+<!-- Copyright (c) 2026 Neomantra Corp -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>dbn-go-chart: chart a DBN file in your browser</title>
+<meta name="description" content="Chart a Databento DBN file in your browser. The file is read on your machine and is not uploaded.">
+<style>
+  :root {
+    color-scheme: light;
+    --ink: #1c2330;
+    --muted: #5d6878;
+    --line: #d8dde5;
+    --paper: #f5f6f8;
+    --card: #ffffff;
+    --accent: #0d6b62;
+    --accent-ink: #ffffff;
+    --bad: #a3182b;
+    --bad-paper: #fdf0f1;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    display: flex; flex-direction: column; gap: 12px;
+    padding: 16px 20px;
+    background: var(--paper); color: var(--ink);
+    font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  header h1 { margin: 0; font-size: 20px; font-family: var(--mono); font-weight: 600; }
+  header p { margin: 2px 0 0; color: var(--muted); max-width: 70ch; }
+
+  .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+  .bar .sep { color: var(--muted); }
+  button, .button {
+    display: inline-block; cursor: pointer;
+    padding: 6px 12px; border-radius: 6px;
+    border: 1px solid var(--line); background: var(--card); color: var(--ink);
+    font: inherit;
+  }
+  button:hover, .button:hover { border-color: var(--accent); }
+  .button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  .button:focus-within, button:focus-visible, input:focus-visible, select:focus-visible {
+    outline: 2px solid var(--accent); outline-offset: 2px;
+  }
+  .button input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; }
+  button:disabled { opacity: 0.5; cursor: default; }
+
+  form.controls {
+    display: flex; flex-wrap: wrap; align-items: end; gap: 8px 12px;
+    padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--card);
+  }
+  form.controls label { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--muted); }
+  form.controls label.check { flex-direction: row; align-items: center; gap: 6px; padding-bottom: 6px; font-size: 14px; color: var(--ink); }
+  form.controls input[type=text], form.controls input[type=number], form.controls select {
+    padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px;
+    background: var(--card); color: var(--ink); font: 14px var(--mono);
+  }
+  form.controls input[type=text] { width: 15ch; }
+  form.controls select[name=symbols] { min-width: 15ch; max-width: 30ch; }
+  form.controls input.wide { width: 24ch; }
+  form.controls input[type=number] { width: 12ch; }
+  form.controls:has(fieldset:disabled) { opacity: 0.55; }
+  fieldset { display: contents; border: 0; margin: 0; padding: 0; }
+
+  #info { margin: 0; color: var(--muted); font: 13px var(--mono); overflow-wrap: anywhere; }
+  #info b { color: var(--ink); font-weight: 600; }
+  #notes { margin: 0; padding: 0; list-style: none; color: var(--muted); font-size: 13px; }
+  #notes li::before { content: "note: "; }
+  #error {
+    margin: 0; padding: 10px 12px; border: 1px solid var(--bad); border-radius: 8px;
+    background: var(--bad-paper); color: var(--bad); overflow-wrap: anywhere;
+  }
+  [hidden] { display: none !important; }
+
+  #stage {
+    position: relative; flex: 1 1 auto; min-height: 420px;
+    border: 1px solid var(--line); border-radius: 8px; background: var(--card);
+  }
+  #chart { position: absolute; inset: 0; }
+  #empty {
+    position: absolute; inset: 12px; display: grid; place-content: center; gap: 6px; text-align: center;
+    border: 2px dashed var(--line); border-radius: 8px; color: var(--muted);
+  }
+  #empty strong { color: var(--ink); font-size: 17px; font-weight: 600; }
+  body.dragging #stage { border-color: var(--accent); }
+  body.dragging #empty { border-color: var(--accent); color: var(--accent); }
+  body.dragging #stage::after {
+    content: "Drop the file to chart it"; position: absolute; inset: 0; display: grid; place-content: center;
+    border-radius: 8px; background: rgba(13, 107, 98, 0.12); color: var(--accent); font-size: 18px; font-weight: 600;
+  }
+
+  footer { color: var(--muted); font-size: 13px; }
+  footer code, #command { font-family: var(--mono); }
+  #command { color: var(--ink); overflow-wrap: anywhere; }
+  footer a { color: var(--accent); }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>dbn-go-chart</h1>
+  <p>Chart a Databento DBN file in your browser. The file is read here, on your machine. It is not uploaded anywhere.</p>
+</header>
+
+<div class="bar">
+  <label class="button primary">Open a file…<input type="file" id="file"></label>
+  <span class="sep">or drop one on the page, or try made-up data:</span>
+  <span id="samples"></span>
+  <span id="status" role="status" aria-live="polite">Loading…</span>
+</div>
+
+<form class="controls" id="controls" autocomplete="off">
+  <fieldset id="fields-set" disabled>
+    <label>symbol
+      <select name="symbols">
+        <option value="">all</option>
+      </select>
+    </label>
+    <label>chart
+      <select name="chart">
+        <option value="auto">auto</option>
+        <option value="candle">candle</option>
+        <option value="line">line</option>
+      </select>
+    </label>
+    <label>field
+      <input type="text" name="fields" class="wide" list="field-list" placeholder="default" spellcheck="false">
+      <datalist id="field-list">
+        <option value="price"><option value="size"><option value="bid"><option value="ask">
+        <option value="mid"><option value="spread"><option value="bid,ask"><option value="mid,spread">
+        <option value="bid_sz"><option value="ask_sz"><option value="open"><option value="high">
+        <option value="low"><option value="close"><option value="volume"><option value="ref_price"><option value="quantity">
+      </datalist>
+    </label>
+    <label>start
+      <input type="text" name="start" class="wide" placeholder="2024-01-02T14:30" spellcheck="false">
+    </label>
+    <label>end
+      <input type="text" name="end" class="wide" placeholder="2024-01-03" spellcheck="false">
+    </label>
+    <label>limit
+      <input type="number" name="limit" min="0" step="1" value="500000">
+    </label>
+    <label class="check"><input type="checkbox" name="trades"> trades only</label>
+    <label class="check"><input type="checkbox" name="volume" checked> volume</label>
+  </fieldset>
+</form>
+
+<p id="info" hidden></p>
+<ul id="notes" hidden></ul>
+<p id="error" role="alert" hidden></p>
+
+<div id="stage">
+  <div id="chart"></div>
+  <div id="empty">
+    <strong>Drop a DBN file here</strong>
+    <span><code>.dbn</code> or <code>.dbn.zst</code>, any schema that has prices: OHLCV, trades, MBO, MBP, BBO, imbalance, statistics.</span>
+  </div>
+</div>
+
+<footer>
+  <div id="command-line" hidden>The same chart from the command line: <span id="command"></span></div>
+  <div>
+    This page runs <a href="https://github.com/NimbleMarkets/dbn-go">dbn-go</a> as WebAssembly
+    <span id="version"></span>. Times are UTC. <a href="https://nimblemarkets.github.io/dbn-go/dbn-go-chart/">About <code>dbn-go-chart</code></a>.
+    Not affiliated with Databento.
+  </div>
+</footer>
+
+<script>
+  // Files are taken from the moment the page is shown: the file input and a
+  // drop anywhere on the page. Until the rest of the page has loaded and can
+  // chart, a file waits here. This runs before the scripts below are fetched,
+  // because a drop the page does not take makes the browser open the file.
+  //
+  // The file input has no accept list, on purpose. Which files a list of
+  // extensions lets through is the system's to decide, and a name with two
+  // extensions, like .dbn.zst, can be left greyed out.
+  const dbnGoChartFiles = {
+    waiting: null, // a file given before the page could chart
+    take: null,    // set by the page once it can: take(file) charts it
+    give(file) {
+      if (!file) return;
+      if (this.take) {
+        this.take(file);
+        return;
+      }
+      this.waiting = file;
+      document.getElementById("status").textContent = `Loading… ${file.name} will be charted when the page is ready.`;
+    },
+  };
+  (() => {
+    const input = document.getElementById("file");
+    input.addEventListener("change", () => {
+      dbnGoChartFiles.give(input.files[0]);
+      input.value = ""; // so the same file can be opened again
+    });
+
+    // Browsers differ in how they say a drag holds files.
+    const hasFiles = (event) => {
+      const transfer = event.dataTransfer;
+      if (!transfer) return false;
+      return [...(transfer.types ?? [])].includes("Files") || [...(transfer.items ?? [])].some((item) => item.kind === "file");
+    };
+    const droppedFile = (transfer) => {
+      if (transfer.files && transfer.files.length) return transfer.files[0];
+      const item = [...(transfer.items ?? [])].find((entry) => entry.kind === "file");
+      return item ? item.getAsFile() : null;
+    };
+    let depth = 0;
+    window.addEventListener("dragenter", (event) => {
+      if (!hasFiles(event)) return;
+      event.preventDefault();
+      depth++;
+      document.body.classList.add("dragging");
+    });
+    window.addEventListener("dragover", (event) => {
+      if (!hasFiles(event)) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "copy";
+    });
+    window.addEventListener("dragleave", (event) => {
+      if (!hasFiles(event)) return;
+      depth = Math.max(0, depth - 1);
+      if (depth === 0) document.body.classList.remove("dragging");
+    });
+    window.addEventListener("drop", (event) => {
+      if (!hasFiles(event)) return;
+      event.preventDefault();
+      depth = 0;
+      document.body.classList.remove("dragging");
+      dbnGoChartFiles.give(droppedFile(event.dataTransfer));
+    });
+  })();
+</script>
+<script src="https://cdn.jsdelivr.net/npm/echarts@5.6.0/dist/echarts.min.js"></script>
+<script src="wasm_exec.js"></script>
+<script type="module">
+  import "./ntshim/flintchart/flintchart-shim.js";
+
+  const $ = (id) => document.getElementById(id);
+  const form = $("controls");
+  const stage = $("chart");
+  const MAX_FILE_BYTES = 1024 * 1024 * 1024; // a tab cannot hold much more than this twice over
+
+  let api = null;      // the dbnGoChart object the WebAssembly sets
+  let chart = null;    // the ECharts instance
+  let fileName = "";   // the open file, or "" before one is open
+  let drawing = 0;     // counts draws, so a slow one cannot overwrite a newer one
+
+  function setStatus(text) { $("status").textContent = text; }
+  function showError(message) {
+    $("error").textContent = message;
+    $("error").hidden = !message;
+  }
+
+  // Let the page paint before work that holds the thread.
+  const painted = () => new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve)));
+
+  async function start() {
+    const go = new Go();
+    const fetched = fetch("chart.wasm");
+    let wasm;
+    try {
+      wasm = await WebAssembly.instantiateStreaming(fetched, go.importObject);
+    } catch (err) {
+      // A server that does not send application/wasm: read the bytes instead.
+      const response = await fetch("chart.wasm");
+      if (!response.ok) throw new Error(`chart.wasm: ${response.status} ${response.statusText}`);
+      wasm = await WebAssembly.instantiate(await response.arrayBuffer(), go.importObject);
+    }
+    go.run(wasm.instance);
+    for (let i = 0; i < 200 && !globalThis.dbnGoChart; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    if (!globalThis.dbnGoChart) throw new Error("chart.wasm did not start");
+    api = globalThis.dbnGoChart;
+    if (typeof echarts === "undefined") throw new Error("ECharts did not load; this page needs cdn.jsdelivr.net");
+    chart = echarts.init(stage);
+    // The chart's box changes with the window, and when the lines above it come and go.
+    new ResizeObserver(() => chart.resize()).observe(stage);
+
+    $("version").textContent = `(${api.version})`;
+    for (const sample of JSON.parse(api.samples())) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = sample.label;
+      button.addEventListener("click", () => opened(api.openSample(sample.id)));
+      $("samples").append(button, " ");
+    }
+    setStatus("");
+
+    // From here on a file is charted as it is given. One that was given while
+    // the page loaded is charted now, in place of any sample the link asks for.
+    dbnGoChartFiles.take = openFile;
+    const waiting = dbnGoChartFiles.waiting;
+    dbnGoChartFiles.waiting = null;
+    if (waiting) {
+      await openFile(waiting);
+      return;
+    }
+    // ?sample=bars opens a sample at once, for a link that shows a chart.
+    const sample = new URLSearchParams(location.search).get("sample");
+    if (sample) {
+      const name = api.openSample(sample);
+      if (name) await opened(name);
+    }
+  }
+
+  async function openFile(file) {
+    if (!api || !file) return;
+    showError("");
+    if (file.size > MAX_FILE_BYTES) {
+      showError(`${file.name} is ${(file.size / MAX_FILE_BYTES).toFixed(1)} GiB, which is more than a browser tab can read. The dbn-go-chart command has no such limit.`);
+      return;
+    }
+    setStatus(`Reading ${file.name}…`);
+    await painted();
+    try {
+      api.open(new Uint8Array(await file.arrayBuffer()), file.name);
+    } catch (err) {
+      // A folder, or a file that was moved or cannot be read.
+      setStatus("");
+      showError(`${file.name} could not be read: ${err.message ?? err}`);
+      return;
+    }
+    await opened(file.name);
+  }
+
+  // A new file is open: forget the last file's filters, and draw.
+  async function opened(name) {
+    fileName = name;
+    for (const field of ["fields", "start", "end"]) form.elements[field].value = "";
+    form.elements.symbols.value = "";
+    listSymbols({ symbols: [], symbolCount: 0 });
+    form.elements.chart.value = "auto";
+    form.elements.trades.checked = false;
+    $("fields-set").disabled = false;
+    await draw();
+  }
+
+  function options() {
+    const el = form.elements;
+    return {
+      symbols: el.symbols.value,
+      chart: el.chart.value,
+      fields: el.fields.value.trim(),
+      start: el.start.value.trim(),
+      end: el.end.value.trim(),
+      limit: Math.max(0, Math.floor(Number(el.limit.value) || 0)),
+      trades: el.trades.checked,
+      volume: el.volume.checked,
+      width: Math.max(320, stage.clientWidth),
+      height: Math.max(240, stage.clientHeight),
+    };
+  }
+
+  async function draw() {
+    if (!api || !fileName) return;
+    const turn = ++drawing;
+    const opts = options();
+    setStatus(`Charting ${fileName}…`);
+    await painted();
+    // A result has a chart, or says why a file that was read has none. A file
+    // that could not be read at all is thrown.
+    let result = null, failure = "";
+    try {
+      result = JSON.parse(await api.chart(JSON.stringify(opts)));
+      failure = result.error ?? "";
+    } catch (err) {
+      failure = String(err.message ?? err);
+    }
+    if (turn !== drawing) return; // a newer draw is under way
+    setStatus("");
+    $("empty").hidden = true;
+    showError(failure);
+    showCommand(opts, result && result.option ? result.info.candles : true);
+    if (result) showInfo(result.info);
+    else $("info").hidden = true;
+    if (!result || !result.option) {
+      chart.clear();
+      $("notes").hidden = true;
+      return;
+    }
+    // A line chart comes with no zoom. On a page, the wheel or a pinch zooms.
+    const option = result.option;
+    if (!option.dataZoom) option.dataZoom = [{ type: "inside", xAxisIndex: "all", filterMode: "none" }];
+    chart.setOption(option, true);
+    $("notes").replaceChildren(...result.notes.map((note) => Object.assign(document.createElement("li"), { textContent: note })));
+    $("notes").hidden = result.notes.length === 0;
+  }
+
+  const count = (n) => n.toLocaleString("en-US");
+
+  function showInfo(info) {
+    const names = info.symbols.slice(0, 5).map((entry) => entry.symbol).join(", ");
+    const parts = [
+      [info.name, true],
+      [[info.dataset, info.schema, `DBN v${info.version}`].filter(Boolean).join(" · ")],
+      [`${count(info.records)} records, ${count(info.charted)} charted`],
+      [names + (info.symbolCount > 5 ? ` and ${count(info.symbolCount - 5)} more` : "")],
+      [info.start ? `${info.start} to ${info.end}` : ""],
+    ].filter(([text]) => text);
+    $("info").replaceChildren(...parts.flatMap(([text, strong], i) => {
+      const node = strong ? Object.assign(document.createElement("b"), { textContent: text }) : document.createTextNode(text);
+      return i === 0 ? [node] : [document.createTextNode("  |  "), node];
+    }));
+    $("info").hidden = false;
+    listSymbols(info);
+  }
+
+  // The symbol field lists the file's symbols, with how many records each
+  // has. The one chosen stays chosen.
+  function listSymbols(info) {
+    const select = form.elements.symbols;
+    const chosen = select.value;
+    const option = (value, text) => Object.assign(document.createElement("option"), { value, textContent: text });
+    const options = [option("", "all")];
+    for (const { symbol, records } of info.symbols) {
+      options.push(option(symbol, `${symbol} (${count(records)} ${records === 1 ? "record" : "records"})`));
+    }
+    if (chosen && !info.symbols.some((entry) => entry.symbol === chosen)) options.push(option(chosen, chosen));
+    if (info.symbolCount > info.symbols.length) {
+      options.push(Object.assign(option("", `and ${count(info.symbolCount - info.symbols.length)} more`), { disabled: true }));
+    }
+    select.replaceChildren(...options);
+    select.value = chosen;
+  }
+
+  // The command that draws what is on the page.
+  function showCommand(opts, candles) {
+    const quote = (text) => (/^[\w.,:+\/=-]+$/.test(text) ? text : `'${text.replace(/'/g, `'\\''`)}'`);
+    const args = ["dbn-go-chart", "-f", "echarts", "-o", "chart.html"];
+    if (opts.symbols) args.push("-s", quote(opts.symbols));
+    if (opts.chart !== "auto") args.push("-c", opts.chart);
+    if (opts.fields) args.push("-F", quote(opts.fields));
+    if (opts.start) args.push("--start", quote(opts.start));
+    if (opts.end) args.push("--end", quote(opts.end));
+    if (opts.limit) args.push("-n", String(opts.limit));
+    if (opts.trades) args.push("--trades");
+    if (opts.volume && candles) args.push("--volume");
+    // A file whose name starts with "-" would be read as a flag.
+    args.push(quote(fileName.startsWith("-") ? `./${fileName}` : fileName));
+    $("command").textContent = args.join(" ");
+    $("command-line").hidden = false;
+  }
+
+  // Controls redraw when they change; typing waits for a pause or Enter.
+  let typing = 0;
+  form.addEventListener("submit", (event) => { event.preventDefault(); clearTimeout(typing); draw(); });
+  form.addEventListener("change", () => { clearTimeout(typing); draw(); });
+  form.addEventListener("input", (event) => {
+    if (event.target.type !== "text" && event.target.type !== "number") return;
+    clearTimeout(typing);
+    typing = setTimeout(draw, 700);
+  });
+
+  start().catch((err) => {
+    setStatus("");
+    dbnGoChartFiles.waiting = null;
+    dbnGoChartFiles.take = () => showError(`This page could not start, so it cannot chart a file: ${err.message ?? err}`);
+    showError(`This page could not start: ${err.message ?? err}`);
+  });
+</script>
+</body>
+</html>

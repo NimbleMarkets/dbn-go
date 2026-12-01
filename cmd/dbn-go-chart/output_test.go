@@ -1,5 +1,7 @@
 // Copyright (c) 2026 Neomantra Corp
 
+//go:build !js
+
 package main
 
 import (
@@ -12,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/NimbleMarkets/dbn-go"
 	"github.com/NimbleMarkets/flint-ntcharts/compile"
 	"github.com/NimbleMarkets/flint-ntcharts/tui"
 )
@@ -220,5 +223,174 @@ func TestOutputErrors(t *testing.T) {
 	}
 	if err := run(config{Format: formatFlint, Start: "soon"}, testDataDir+"test_data.trades.v3.dbn.zst"); err == nil {
 		t.Error("bad --start: want error")
+	}
+}
+
+// sampleOption compiles a built-in sample into an ECharts option for a
+// 1200×700 chart, as the echarts output and the web page do.
+func sampleOption(t *testing.T, id string, volume bool) map[string]any {
+	t.Helper()
+	ctx := context.Background()
+	runner, err := compile.New(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer runner.Close(ctx)
+	for _, sf := range sampleFiles {
+		if sf.ID != id {
+			continue
+		}
+		raw, err := sf.build()
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := prepare(bytes.NewReader(raw), sf.Name, config{Format: formatECharts, Volume: volume})
+		if err != nil {
+			t.Fatal(err)
+		}
+		option, warnings, err := echartsOption(ctx, embeddedCompiler(runner), p.Doc, volume, 1200, 700)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(warnings) != 0 {
+			t.Errorf("%s: chart warnings %v", id, warnings)
+		}
+		var opt map[string]any
+		if err := json.Unmarshal(option, &opt); err != nil {
+			t.Fatal(err)
+		}
+		return opt
+	}
+	t.Fatalf("no sample %q", id)
+	return nil
+}
+
+// fileOption compiles a test file into an ECharts option for a 1200×700 chart.
+func fileOption(t *testing.T, name string) map[string]any {
+	t.Helper()
+	ctx := context.Background()
+	runner, err := compile.New(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer runner.Close(ctx)
+	raw, err := os.ReadFile(testDataDir + name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := dbn.MakeCompressedReaderFrom(bytes.NewReader(raw))
+	defer reader.Close()
+	p, err := prepare(reader, name, config{Format: formatECharts})
+	if err != nil {
+		t.Fatal(err)
+	}
+	option, _, err := echartsOption(ctx, embeddedCompiler(runner), p.Doc, false, 1200, 700)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var opt map[string]any
+	if err := json.Unmarshal(option, &opt); err != nil {
+		t.Fatal(err)
+	}
+	return opt
+}
+
+// The legend sits in the room kept for it at the right of the chart, whether
+// flint laid the chart out wider than it was asked to (many points) or
+// narrower (few).
+func TestEChartsLegendIsBesideThePlot(t *testing.T) {
+	for name, opt := range map[string]map[string]any{
+		"3000 quotes":   sampleOption(t, "quotes", false),
+		"4 bbo records": fileOption(t, "test_data.bbo-1m.v3.dbn.zst"),
+	} {
+		legend, _ := opt["legend"].(map[string]any)
+		grid, _ := opt["grid"].(map[string]any)
+		left, ok1 := legend["left"].(float64)
+		right, ok2 := grid["right"].(float64)
+		if !ok1 || !ok2 {
+			t.Fatalf("%s: legend %v, grid %v", name, legend, grid)
+		}
+		if plotEnd := 1200 - right; left < plotEnd || left > plotEnd+20 {
+			t.Errorf("%s: the legend is at x=%v, and the plot ends at x=%v of 1200", name, left, plotEnd)
+		}
+		// Its title is placed with it.
+		for _, g := range opt["graphic"].([]any) {
+			if l, _ := g.(map[string]any)["left"].(float64); l != left {
+				t.Errorf("%s: the legend's title is at x=%v, and the legend at x=%v", name, l, left)
+			}
+		}
+	}
+}
+
+// The name of the value axis clears the axis labels, however long the prices
+// are. flint leaves the same gap whatever the labels.
+func TestEChartsValueAxisNameClearsItsLabels(t *testing.T) {
+	opt := fileOption(t, "test_data.bbo-1m.v3.dbn.zst") // prices near 3,705.1375
+	yAxis, _ := opt["yAxis"].(map[string]any)
+	grid, _ := opt["grid"].(map[string]any)
+	gap, _ := yAxis["nameGap"].(float64)
+	left, _ := grid["left"].(float64)
+	if gap < 70 {
+		t.Errorf("the axis name is %v pixels from the axis, under labels like 3,705.1375", gap)
+	}
+	if left < gap+20 {
+		t.Errorf("the plot starts at x=%v, which leaves no room for a name %v pixels from the axis", left, gap)
+	}
+}
+
+// A chart of many points is still laid out for the size asked for. flint
+// otherwise lays a long series out on a wider canvas, which puts the legend
+// past the right edge of the chart that is drawn and shrinks the axis labels.
+func TestEChartsOptionIsLaidOutForItsSize(t *testing.T) {
+	opt := sampleOption(t, "quotes", false)
+	legend, _ := opt["legend"].(map[string]any)
+	if legend == nil {
+		t.Fatal("a chart of two lines has no legend")
+	}
+	if left, ok := legend["left"].(float64); ok && left > 1200-40 {
+		t.Errorf("the legend is at x=%v of a chart 1200 wide", left)
+	}
+
+	// Labels of a time axis lie flat, and no room is kept under it for labels
+	// standing on end: ECharts drops the ones that would overlap.
+	xAxis, _ := opt["xAxis"].(map[string]any)
+	label, _ := xAxis["axisLabel"].(map[string]any)
+	if xAxis["type"] != "time" || label["rotate"] != float64(0) {
+		t.Errorf("the time axis is %v with labels turned %v", xAxis["type"], label["rotate"])
+	}
+	grid, _ := opt["grid"].(map[string]any)
+	if bottom, _ := grid["bottom"].(float64); bottom > 60 {
+		t.Errorf("%v pixels are kept under a time axis", bottom)
+	}
+
+	for _, id := range []string{"quotes", "bars"} {
+		opt := sampleOption(t, id, id == "bars")
+		for _, name := range []string{"xAxis", "yAxis"} {
+			axes, ok := opt[name].([]any)
+			if !ok {
+				axes = []any{opt[name]}
+			}
+			for _, a := range axes {
+				axis := a.(map[string]any)
+				label, _ := axis["axisLabel"].(map[string]any)
+				if label["show"] == false {
+					continue
+				}
+				if size, ok := label["fontSize"].(float64); ok && size < 10 {
+					t.Errorf("%s: %s labels are %v pixels high", id, name, size)
+				}
+			}
+		}
+	}
+}
+
+// Times are shown in UTC on every axis. A category axis has its labels
+// written in UTC already; a time axis is ECharts' to label, which it does in
+// the viewer's own time zone unless told otherwise.
+func TestEChartsOptionShowsTimesInUTC(t *testing.T) {
+	for _, id := range []string{"quotes", "bars"} {
+		if opt := sampleOption(t, id, false); opt["useUTC"] != true {
+			t.Errorf("%s: useUTC is %v", id, opt["useUTC"])
+		}
 	}
 }

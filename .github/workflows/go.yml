@@ -54,6 +54,12 @@ jobs:
         go -C ./cmd/dbn-go-chart build -o ../../bin/dbn-go-chart .
         ./tests/exercise_dbn-go-chart.sh > /dev/null
 
+    - name: Chart Web Page
+      run: |
+        GOOS=js GOARCH=wasm go -C ./cmd/dbn-go-chart vet .
+        ./cmd/dbn-go-chart/web/build.sh bin/chart-web
+        node cmd/dbn-go-chart/web/smoke.mjs bin/chart-web tests/data
+
     - name: Integration Tests
       if: ${{ env.DATABENTO_API_KEY != '' }}
       env:

@@ -1,2 +1,4 @@
 /public
 /resources
+# The dbn-go-chart web page, built by the pages workflow
+/static/chart

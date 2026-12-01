@@ -49,6 +49,10 @@ jobs:
           ./bin/dbn-go-hist docs markdown --hugo -o docs/hugo/content/dbn-go-hist/command
           ./bin/dbn-go-file docs markdown --hugo -o docs/hugo/content/dbn-go-file/command
 
+      # The dbn-go-chart web page is served beside the docs, at /chart/.
+      - name: Build the chart page
+        run: ./cmd/dbn-go-chart/web/build.sh docs/hugo/static/chart
+
       - name: Setup Pages
         id: pages
         uses: actions/configure-pages@v6

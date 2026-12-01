@@ -109,3 +109,5 @@ golang.org/x/tools v0.52.1-0.20261106145633-d407941a339a/go.mod h1:ItcP5UNaVGG+Y
 gopkg.in/check.v1 v0.0.0-20161208181325-20d25e280405/go.mod h1:Co6ibVJAznAaIkqp8huTwlJQCZ016jof/cbN4VW5Yz0=
 gopkg.in/yaml.v3 v3.0.1 h1:fxVm/GzAzEWqLHuvctI91KS9hhNmmWOoWu0XTYJS7CA=
 gopkg.in/yaml.v3 v3.0.1/go.mod h1:K4uyk7z7BCEPqu6E+C64Yfv1cQ7kz7rIZviUmN+EgEM=
+nimbleterminal.dev/ntshim v0.6.1 h1:GYAop8H4nvIE2TJY1uberJuVRtyiqu+GD3pXdZtIGpk=
+nimbleterminal.dev/ntshim v0.6.1/go.mod h1:YGqe4ToSJoMe1aa8yFsR9vvc5Qdycjok2/pUg79q3/Q=
