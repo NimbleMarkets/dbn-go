@@ -9,8 +9,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/png"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"testing"
 
@@ -305,12 +308,23 @@ func TestEChartsLegendIsBesideThePlot(t *testing.T) {
 	} {
 		legend, _ := opt["legend"].(map[string]any)
 		grid, _ := opt["grid"].(map[string]any)
-		left, ok1 := legend["left"].(float64)
-		right, ok2 := grid["right"].(float64)
-		if !ok1 || !ok2 {
+		margin, ok := grid["right"].(float64)
+		if !ok || legend == nil {
 			t.Fatalf("%s: legend %v, grid %v", name, legend, grid)
 		}
-		if plotEnd := 1200 - right; left < plotEnd || left > plotEnd+20 {
+		// A later flint places the legend from the right edge, which is in
+		// the margin wherever it lays the chart out. Nothing is moved then.
+		if right, ok := legend["right"].(float64); ok {
+			if right > margin {
+				t.Errorf("%s: the legend is %v from the right edge, past a margin of %v", name, right, margin)
+			}
+			continue
+		}
+		left, ok := legend["left"].(float64)
+		if !ok {
+			t.Fatalf("%s: legend %v", name, legend)
+		}
+		if plotEnd := 1200 - margin; left < plotEnd || left > plotEnd+20 {
 			t.Errorf("%s: the legend is at x=%v, and the plot ends at x=%v of 1200", name, left, plotEnd)
 		}
 		// Its title is placed with it.
@@ -392,5 +406,96 @@ func TestEChartsOptionShowsTimesInUTC(t *testing.T) {
 		if opt := sampleOption(t, id, false); opt["useUTC"] != true {
 			t.Errorf("%s: useUTC is %v", id, opt["useUTC"])
 		}
+	}
+}
+
+// flintWithoutTimeAxis is the flint-ntcharts release whose image renderer has
+// no time axis: it plots a line chart's timestamps as its values, and draws
+// every candlestick flat at its open. Its next release draws both.
+const flintWithoutTimeAxis = "v0.3.1"
+
+// samplePNG writes a built-in sample as a 1200×700 PNG, as -f raster -o does,
+// and returns the image. It skips the test where the flint-ntcharts in the
+// build cannot draw one.
+func samplePNG(t *testing.T, id string) image.Image {
+	t.Helper()
+	if info, ok := debug.ReadBuildInfo(); ok {
+		for _, dep := range info.Deps {
+			if dep.Path == "github.com/NimbleMarkets/flint-ntcharts" && dep.Replace == nil && dep.Version == flintWithoutTimeAxis {
+				t.Skipf("flint-ntcharts %s draws this wrong; it is fixed in its next release", dep.Version)
+			}
+		}
+	}
+	dir := t.TempDir()
+	for _, sf := range sampleFiles {
+		if sf.ID != id {
+			continue
+		}
+		raw, err := sf.build()
+		if err != nil {
+			t.Fatal(err)
+		}
+		source := filepath.Join(dir, sf.Name)
+		if err := os.WriteFile(source, raw, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		output := filepath.Join(dir, "chart.png")
+		if err := run(config{Format: formatRaster, Output: output, Width: 1200, Height: 700}, source); err != nil {
+			t.Fatal(err)
+		}
+		file, err := os.Open(output)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer file.Close()
+		img, err := png.Decode(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return img
+	}
+	t.Fatalf("no sample %q", id)
+	return nil
+}
+
+// A PNG of a line chart draws the prices. Ten minutes of quotes wander over
+// most of the plot's height; drawn wrong, they are a flat line, because what
+// is plotted is the time.
+func TestPNGLineChartDrawsThePrices(t *testing.T) {
+	img := samplePNG(t, "quotes")
+	bounds := img.Bounds()
+	top, bottom := bounds.Max.Y, bounds.Min.Y
+	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+		for x := bounds.Min.X; x < bounds.Max.X; x++ {
+			r, g, b, _ := img.At(x, y).RGBA()
+			if hi, lo := max(r, g, b)>>8, min(r, g, b)>>8; hi-lo > 60 { // a series colour, not a gray axis or label
+				top, bottom = min(top, y), max(bottom, y)
+			}
+		}
+	}
+	if drawn := bottom - top; drawn < bounds.Dy()/2 {
+		t.Errorf("the lines cover %d of the image's %d rows", max(drawn, 0), bounds.Dy())
+	}
+}
+
+// A PNG of candlesticks draws candles that rose and candles that fell, in
+// their two colours. Drawn flat at their opens, none falls.
+func TestPNGCandlesticksRiseAndFall(t *testing.T) {
+	img := samplePNG(t, "bars")
+	bounds := img.Bounds()
+	var red, green int
+	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+		for x := bounds.Min.X; x < bounds.Max.X; x++ {
+			r, g, b, _ := img.At(x, y).RGBA()
+			switch {
+			case r>>8 > g>>8+60 && r>>8 > b>>8+60:
+				red++
+			case g>>8 > r>>8+40 && g>>8 > b>>8+40:
+				green++
+			}
+		}
+	}
+	if red < 500 || green < 500 {
+		t.Errorf("the candles drew %d red and %d green pixels", red, green)
 	}
 }
