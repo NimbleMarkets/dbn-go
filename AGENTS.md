@@ -18,6 +18,7 @@ Key capabilities:
 .
 ├── *.go                    # Core library: structs, consts, scanners, metadata
 ├── hist/                   # Historical API client
+├── replay/                 # Caller-driven replay: bounded-batch player, symbols, stream source (builds for wasm)
 ├── live/                   # Live API client and replay server
 ├── cmd/                    # CLI tools
 │   ├── dbn-go-file/        # DBN file processing (parquet, split, etc.)
@@ -69,9 +70,9 @@ go test && go test ./live
 
 ### WebAssembly
 
-The root package, `hist`, and `live` must keep compiling for `GOOS=js GOARCH=wasm`; `task cross-wasm` (part of `task ci`) checks that and runs `internal/wasmtest` under Node. Ginkgo does not compile for js/wasm, so a test that must run there uses the standard `testing` package and lives in `internal/wasmtest`. The root package must not import networking, HTTP, terminal, Arrow, Parquet, or CLI packages (`imports_test.go`).
+The root package, `hist`, and `live` must keep compiling for `GOOS=js GOARCH=wasm`; `task cross-wasm` (part of `task ci`) checks that and runs `internal/wasmtest` and `replay` under Node. Ginkgo does not compile for js/wasm, so a test that must run there uses the standard `testing` package: `replay` uses it throughout, and tests of the root package that must run there live in `internal/wasmtest`. The root package must not import networking, HTTP, terminal, Arrow, Parquet, or CLI packages (`imports_test.go`).
 
-The same tests pass under TinyGo (`task test-tinygo`, not part of `task ci` because CI has no TinyGo). To keep that true, tests in `internal/wasmtest` read their sample files from an embedded `testdata` directory, never from disk, and benchmarks live in a file tagged `!tinygo`, since TinyGo's `testing.B` has no `Loop` or `Elapsed`.
+The same tests pass under TinyGo (`task test-tinygo`, not part of `task ci` because CI has no TinyGo). To keep that true, tests in those packages read their sample files from an embedded `testdata` directory, never from disk, and benchmarks live in a file tagged `!tinygo`, since TinyGo's `testing.B` has no `Loop` or `Elapsed`.
 
 ## Code Style
 
@@ -92,6 +93,7 @@ Existing files keep the years they already have, such as `2024-2025`.
 ### Package Organization
 - Root package: `dbn`
 - Historical API: `dbn_hist` (import path `github.com/NimbleMarkets/dbn-go/hist`)
+- Replay: `dbn_replay` (`.../replay`). No goroutines and no reads of the wall clock: the caller passes time in
 - Live API: `dbn_live` (import path `github.com/NimbleMarkets/dbn-go/live`)
 
 ### Error Handling

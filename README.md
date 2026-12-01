@@ -235,6 +235,40 @@ The source for `dbn-go-hist` illustrates [using this `dbn_hist` module](https://
 `GetRange` returns a whole response in memory. For one too large for that, such as a day of MBO, `GetRangeToWriter` copies the response to an `io.Writer` as it arrives.
 
 
+## Replay
+
+The [`replay`](https://pkg.go.dev/github.com/NimbleMarkets/dbn-go/replay) package (`dbn_replay`) plays recorded DBN back in time order for a program that draws frame by frame, such as a chart in a browser. It is plain Go: it starts no goroutine and never reads the wall clock, so it runs the same natively and as WebAssembly, and its tests are exact.
+
+```go
+player := dbn_replay.NewPlayer(dbn_replay.Options{Order: dbn.MergeOrder{BarsAtClose: true}})
+symbols := dbn_replay.NewSymbols()
+
+// A stream is anything that opens as an io.Reader of DBN, plain or zstd:
+// a file, embedded bytes, or bytes fetched into memory.
+bars, err := player.AddStream(func() (io.Reader, error) { return bytes.NewReader(barsFile), nil }, symbols)
+tape, err := player.AddStream(func() (io.Reader, error) { return bytes.NewReader(tradesFile), nil }, symbols)
+
+// Each frame: say what the data time now is, and take what is due.
+batch, err := player.Poll(now, 10_000, func(rec *dbn_replay.Record) error {
+    if err := symbols.Observe(rec); err != nil {
+        return err
+    }
+    symbol := symbols.Resolve(rec)
+    // decode rec.Raw and draw it
+    return nil
+})
+```
+
+ * **The caller keeps the time.** `now` is a timestamp in nanoseconds since the UNIX epoch. How wall time becomes data time, at what speed, and whether it is paused, are yours: the package has no clock of its own.
+ * **`Player`** merges streams with a [`TemporalMerger`](https://pkg.go.dev/github.com/NimbleMarkets/dbn-go#TemporalMerger) and delivers what is due, at most `limit` records per call. `Batch.Behind` says how far behind `now` that leaves it, so a seek or a jump in speed is caught up over a few frames and never stalls one.
+ * **Ordering.** By default records are ordered by receive time, as a DBN file is. `dbn.MergeOrder` can order by event time instead, and can order an OHLCV bar by the end of its interval, so that a bar does not arrive before the trades it summarizes. A merge by event time is not a full sort; `MergeOrder`'s documentation says exactly what is guaranteed.
+ * **Seeking back** starts the streams over, because a zstd stream cannot be read backwards. Records from before the time being watched from are still delivered, marked `Preroll`, so that an order book can be rebuilt. On an Apple M5 Max that re-read runs at about 18 million records a second natively and 3 million as WebAssembly (`go test -bench SeekBack ./replay`), so going back ten minutes in a tape is immediate, and going back in a day of order-book data takes as long as building the book did.
+ * **Looping.** With `LoopStart` and `LoopEnd` the player starts again at the end of the window with every timestamp carried forward by the window's length, so a display never stops and time never goes back. `Record.Pass` changes when it does.
+ * **`Symbols`** resolves instrument IDs through each stream's metadata and through `SymbolMappingMsg` records inside it. Lookups are by stream as well as ID, because two datasets can use the same ID for different instruments.
+ * **`Source`** reads one stream and hands out its records in DBN version 3 layout whatever version the stream is, so one decoder serves every file.
+ * **`InstrumentFromDefinition`** reads tick size, multiplier and currency from a definition record, and for an option its underlying, expiration, strike and side. `Instrument.Display` gives a plain form such as `NDAQ 2026-12-18 92.5 put`.
+
+
 ## Live API
 
 Support for the [Databento Live API](https://databento.com/docs/api-reference-live) is available in the [`/live`](https://pkg.go.dev/github.com/NimbleMarkets/dbn-go/live) folder.

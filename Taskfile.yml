@@ -145,11 +145,11 @@ tasks:
       GOOS: js
       GOARCH: wasm
     cmds:
-      - go build -mod=readonly -o /dev/null . ./hist ./live ./cmd/dbn-go-wasm-bench/wasm ./internal/wasmtest/...
+      - go build -mod=readonly -o /dev/null . ./hist ./live ./replay ./cmd/dbn-go-wasm-bench/wasm ./internal/wasmtest/...
       # The root package's own tests use Ginkgo, which does not compile for
       # js/wasm, so the tests that run there live in internal/wasmtest.
-      - go vet -mod=readonly ./internal/wasmtest/... ./cmd/dbn-go-wasm-bench/wasm
-      - go test -mod=readonly -exec "$(go env GOROOT)/lib/wasm/go_js_wasm_exec" ./internal/wasmtest
+      - go vet -mod=readonly ./internal/wasmtest/... ./replay ./cmd/dbn-go-wasm-bench/wasm
+      - go test -mod=readonly -exec "$(go env GOROOT)/lib/wasm/go_js_wasm_exec" ./internal/wasmtest ./replay
 
   wasm-size:
     desc: 'Report what reading DBN adds to a WebAssembly binary, raw and gzipped'
@@ -188,7 +188,7 @@ tasks:
   test-tinygo:
     desc: 'Run the WebAssembly tests under TinyGo, with Node (needs tinygo; not part of task ci)'
     cmds:
-      - tinygo test -target wasm ./internal/wasmtest
+      - tinygo test -target wasm ./internal/wasmtest ./replay
 
   staticcheck:
     desc: 'Run staticcheck'
