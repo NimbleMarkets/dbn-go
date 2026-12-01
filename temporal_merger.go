@@ -3,8 +3,10 @@
 package dbn
 
 import (
+	"encoding/binary"
 	"errors"
 	"io"
+	"math"
 )
 
 // RecordSource is a stream of raw DBN records.  `*DbnScanner` and `*TemporalMerger` satisfy it.
@@ -18,10 +20,75 @@ type RecordSource interface {
 	Error() error
 }
 
+// MergeKey is the timestamp of a record that a merge orders by.
+type MergeKey uint8
+
+const (
+	// MergeKey_IndexTs orders by the index timestamp (see RecordIndexTs):
+	// `ts_recv` where the record has one, otherwise the header `ts_event`.
+	// It is the order of a DBN file, and the default.
+	MergeKey_IndexTs MergeKey = iota
+	// MergeKey_EventTs orders by the header `ts_event`.
+	MergeKey_EventTs
+)
+
+// MergeOrder says how a TemporalMerger orders records. The zero value is the
+// order of a DBN file: by index timestamp.
+//
+// The merge never reorders a source. At each step it emits, from the records at
+// the front of its sources, the one with the least key, and on a tie the one
+// whose source was added first. So the output is sorted by key exactly when
+// every source is.
+//
+// A DBN file is sorted by index timestamp, not by event time. With
+// MergeKey_EventTs a source's keys can therefore step backwards, and the
+// output is not a full sort by event time: a record is emitted in its source's
+// order, after any earlier record of that source, whatever their keys. What is
+// guaranteed is the rule above, and that each source's own order is kept.
+type MergeOrder struct {
+	// Key is the timestamp to order by.
+	Key MergeKey
+	// BarsAtClose orders an OHLCV record by the end of its interval rather
+	// than the start. A bar's `ts_event` is the start of the interval it
+	// summarizes, so ordered by it a bar comes ahead of its own trades. With
+	// this set, a one-minute bar that starts at 15:30 has the key 15:31, and
+	// is emitted after every record whose key is before 15:31 and that is not
+	// behind a later-keyed record in its own source. Add the source of bars
+	// first for a bar to also come ahead of a record at exactly 15:31, which
+	// belongs to the next bar. A bar with no stated interval is not moved.
+	BarsAtClose bool
+}
+
+// KeyOf returns the timestamp the order gives a raw v3-layout record, or 0 for
+// one too short to hold a header.
+func (o MergeOrder) KeyOf(raw []byte) uint64 {
+	if len(raw) < RHeader_Size {
+		return 0
+	}
+	var ts uint64
+	if o.Key == MergeKey_EventTs {
+		ts = binary.LittleEndian.Uint64(raw[recordTsEventOffset : recordTsEventOffset+8])
+	} else {
+		ts = RecordIndexTs(raw)
+	}
+	if o.BarsAtClose {
+		switch rtype := RType(raw[1]); rtype {
+		case RType_Ohlcv1S, RType_Ohlcv1M, RType_Ohlcv1H, RType_Ohlcv1D, RType_OhlcvEod:
+			interval, _ := rtype.Interval()
+			if closing := ts + uint64(interval); closing >= ts {
+				return closing
+			}
+			return math.MaxUint64
+		}
+	}
+	return ts
+}
+
 // TemporalMerger merges several RecordSources into one stream ordered by
 // each record's index timestamp (see RecordIndexTs): `ts_recv` where the record has one,
 // otherwise the header `ts_event`.  Each source is assumed to be itself ordered.
-// Ties go to the source that was added first.
+// Ties go to the source that was added first.  NewTemporalMergerOrdered makes one
+// that orders by another key; see MergeOrder for what is then guaranteed.
 //
 // The records are raw bytes, and the merger does not upgrade or modify them.
 // Sources can be added between calls to Next.
@@ -45,6 +112,7 @@ type RecordSource interface {
 //
 // A TemporalMerger is not safe for concurrent use.
 type TemporalMerger struct {
+	order   MergeOrder
 	sources []RecordSource
 	seqs    []uint64 // add order of each source
 	heap    mergeHeap
@@ -55,9 +123,19 @@ type TemporalMerger struct {
 	err     error
 }
 
-// NewTemporalMerger returns an empty TemporalMerger.
+// NewTemporalMerger returns an empty TemporalMerger that orders by index timestamp.
 func NewTemporalMerger() *TemporalMerger {
 	return &TemporalMerger{last: -1}
+}
+
+// NewTemporalMergerOrdered returns an empty TemporalMerger that orders as `order` says.
+func NewTemporalMergerOrdered(order MergeOrder) *TemporalMerger {
+	return &TemporalMerger{order: order, last: -1}
+}
+
+// Order returns the order the merger was made with.
+func (m *TemporalMerger) Order() MergeOrder {
+	return m.order
 }
 
 // Add primes `src` and adds it to the merge, returning its stable index.
@@ -95,7 +173,7 @@ func (m *TemporalMerger) prime(idx int) error {
 		m.setErr(ErrMalformedRecord)
 		return ErrMalformedRecord
 	}
-	m.heap.push(mergeItem{ts: RecordIndexTs(raw[:4*int(raw[0])]), seq: m.seqs[idx], idx: idx})
+	m.heap.push(mergeItem{ts: m.order.KeyOf(raw[:4*int(raw[0])]), seq: m.seqs[idx], idx: idx})
 	return nil
 }
 
@@ -133,7 +211,8 @@ func (m *TemporalMerger) Next() bool {
 	return true
 }
 
-// PeekTs returns the index timestamp of the next record without consuming it.
+// PeekTs returns the timestamp the next record is ordered by, without consuming it:
+// its index timestamp, unless the merger was made with another MergeOrder.
 // It returns false if there is no next record.
 // Peeking advances the previously emitted source, so it invalidates the
 // bytes from the last GetLastRecord; copy the record first if it is still needed.
