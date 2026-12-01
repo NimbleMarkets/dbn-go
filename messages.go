@@ -84,9 +84,12 @@ func DecodeStatMsg(metadata *Metadata, body []byte) (*StatMsgV3, error) {
 		if err := v2.Fill_Raw(body); err != nil {
 			return nil, err
 		}
-		// Upgrade V2 → V3: sign-extend Quantity from int32 to int64
+		// Upgrade V2 → V3: sign-extend Quantity from int32 to int64.
+		// The header says how long the record is, so it takes the V3 length.
+		header := v2.Header
+		header.Length = StatMsgV3_Size / 4
 		return &StatMsgV3{
-			Header:       v2.Header,
+			Header:       header,
 			TsRecv:       v2.TsRecv,
 			TsRef:        v2.TsRef,
 			Price:        v2.Price,
@@ -188,6 +191,8 @@ func DecodeInstrumentDefMsg(metadata *Metadata, body []byte, size int) (*Instrum
 		v3.RawSymbol = v2.RawSymbol
 		// Asset: V2 is [7]byte, V3 is [11]byte — copy the smaller into the larger
 		copy(v3.Asset[:], v2.Asset[:])
+		// The header says how long the record is, so it takes the V3 length.
+		v3.Header.Length = InstrumentDefMsgV3_Size / 4
 		return &v3, nil
 	case HeaderVersion3:
 		var v3 InstrumentDefMsgV3

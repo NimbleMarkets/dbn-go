@@ -24,6 +24,7 @@
  * live: Control-message parsing tolerates CRLF line endings, and `NewAuthenticationRequestMsg` sets `SlowReaderBehavior` to its default, `warn`.
  * live: Add `Server`/`ServerConfig` (file replay) and `StreamServer`/`StreamConfig` (live stream and message-bus fan-out via `Publish`, `IngestReader`, and `IngestSource`), including pre-start and mid-session subscribe/unsubscribe (`is_last=0` chunk assembly and `ALL_SYMBOLS`), plus the `ParseStartSpec`, `ParseRemapSpec`, `ParseClockMode`, and `ParseAtEnd` helpers behind `dbn-go-live-server` (#11, #30, thanks @mfelker).
  * Fix `STypeFromString` to accept `nasdaq_symbol` and `cms_symbol` so `SType` values round-trip through `String()` (#30, thanks @mfelker).
+ * Fix the header of a statistic or instrument definition upgraded from an older DBN version. `DecodeStatMsg`, `DecodeInstrumentDefMsg` and `Visit` returned the version 3 record with the length of the layout it was read from, so encoding it gave a record whose header disagreed with its size. The header now carries the version 3 length, as upgraded error, system and symbol mapping records already did.
 
 ## v0.12.0 (2026-11-30)
 
