@@ -10,7 +10,7 @@ Key capabilities:
 - DBN file reading/writing (binary and JSON formats)
 - Historical API client (`hist/`)
 - Live API client and replay server (`live/`)
-- CLI tools for file processing, API interaction, live replay server, TUI, docs scraping, and MCP servers
+- CLI tools for file processing, charts, API interaction, a local Live gateway, a TUI, docs scraping, and two MCP servers
 
 ## Project Structure
 
@@ -27,14 +27,19 @@ Key capabilities:
 │   ├── dbn-go-hist/        # Historical API CLI
 │   ├── dbn-go-live/        # Live feed handler
 │   ├── dbn-go-live-server/ # Local Live gateway replaying DBN files
-│   ├── dbn-go-mcp/         # MCP (Model Context Protocol) server
-│   ├── dbn-go-slurp-docs/  # Databento docs scraper
+│   ├── dbn-go-mcp-data/    # MCP server with data download and a DuckDB cache (separate module, needs CGO)
+│   ├── dbn-go-mcp-meta/    # Metadata-only MCP server (no billing)
+│   ├── dbn-go-slurp-docs/  # Databento docs scraper (separate module)
 │   ├── dbn-go-tui/         # Terminal UI for Databento account
 │   └── dbn-go-wasm-bench/  # Dev-only: browser decode benchmark (not released)
 ├── internal/               # Internal packages
 │   ├── file/               # File processing (JSON writer, Parquet, split)
+│   ├── mcp_meta/           # Metadata MCP tools and the SSE transport, shared by both MCP servers
 │   ├── tui/                # TUI components
+│   ├── version/            # The version the commands report
 │   └── wasmtest/           # Tests that also run under js/wasm (plain testing, no Ginkgo)
+├── docs/hugo/              # Documentation site, published to GitHub Pages
+├── scripts/                # MCP smoke test
 ├── tests/                  # Test data and shell scripts
 └── tests/data/             # Sample DBN files
 ```
@@ -46,8 +51,9 @@ Use **Task** (taskfile.yml) for builds:
 ```bash
 task              # Default: test and build
 task build        # Build all binaries to bin/
-task test         # Run Go tests
-task test-all     # Run tests + CLI tool tests
+task test         # Go tests and the MCP smoke test; neither calls Databento
+task test-all     # test, plus the CLI exercise scripts and the integration tests; these call Databento
+task ci           # The gate before a commit: formatting, tidy, vet, race tests, cross-builds, staticcheck, vulncheck, docs, CLI exercises
 task clean        # Remove built binaries
 task list         # Show all tasks
 ```
@@ -58,12 +64,16 @@ go build ./...
 go test ./...
 ```
 
+`./...` covers the root module only. `cmd/dbn-go-chart`, `cmd/dbn-go-mcp-data`, and `cmd/dbn-go-slurp-docs` are separate modules with their own `go.mod`; build and test one with `-C`, such as `go -C ./cmd/dbn-go-chart test ./...`.
+
 ## Testing
 
 - **Framework**: Ginkgo v2 + Gomega (BDD style)
 - **Test package**: `dbn_test` (external) for most tests
 - **Test data**: Sample DBN files in `tests/data/`
-- **API tests**: Some tests require `DATABENTO_API_KEY` env var
+- **API tests**: These call Databento and need the `DATABENTO_API_KEY` env var: the integration tests in `hist` (build tag `integration`), `tests/exercise_dbn-go-hist.sh` (`task test-dbn-go-hist`), and `task test-mcp-api`. `task ci` runs none of them. Its MCP smoke test starts the servers, which need a key to be set, and calls no API
+- **Commands**: `tests/exercise_*.sh` run the built commands; the `test-dbn-go-*` tasks build and run them
+- **Markdown links**: `tests/check_markdown_links.sh` checks the links between the READMEs and the other top-level documents; `task docs-check` runs it
 
 Running tests without API calls:
 ```bash
@@ -143,29 +153,31 @@ reader := dbn.MakeCompressedReaderFrom(bytes.NewReader(data))
 defer reader.Close()
 ```
 
-## MCP Server (`cmd/dbn-go-mcp`)
+## MCP Servers (`cmd/dbn-go-mcp-meta`, `cmd/dbn-go-mcp-data`)
 
-The MCP server (`dbn-go-mcp`) bridges LLMs and Databento's Historical API via the Model Context Protocol. Key architecture notes:
+Two servers bridge LLMs and Databento's Historical API via the Model Context Protocol. Each has its own README, which lists its tools and flags.
 
-- **Single file**: All code is in `cmd/dbn-go-mcp/main.go`
+- **`dbn-go-mcp-meta`**: metadata only. None of its tools incur Databento billing. `cmd/dbn-go-mcp-meta/main.go` holds the flags and startup; the tools are in `internal/mcp_meta` (`tools.go`, `handlers.go`)
+- **`dbn-go-mcp-data`**: the same metadata tools, plus `fetch_range` and a cache of Parquet files queried with DuckDB. DuckDB needs CGO, so it is a separate module that the root module's builds and tests do not reach. Its code is in `cmd/dbn-go-mcp-data/internal/mcp_data`, and its `Server` embeds `mcp_meta.Server`
 - **Library**: Uses `github.com/mark3labs/mcp-go` for MCP protocol handling
-- **Transports**: STDIO (default) and SSE
+- **Transports**: STDIO (default) and SSE. The SSE handler, with its origin checks and bearer token, is in `internal/mcp_meta/sse.go` and serves both servers
 - **Error convention**: Tool handlers return errors as `mcp.NewToolResultError()` (not Go errors), so the LLM can see and reason about failures
-- **Shared validation**: `parseCommonParams()` extracts/validates dataset, schema, symbol, start, end from tool requests; `commonParams.metadataQueryParams()` builds the hist API query struct
-- **Cost guard**: `get_range` checks estimated cost against `--max-cost` budget before fetching data
+- **Shared validation**: `mcp_meta.ParseCommonParams()` extracts/validates dataset, schema, symbol, start, end from tool requests; `CommonParams.MetadataQueryParams()` builds the hist API query struct
+- **Spending limits**: before it downloads anything, `fetch_range` checks the estimated cost against `--max-cost` (one query) and `--max-session-cost` (the session), and the size against `--max-query-bytes` (`budget.go`). With `--read-only`, `fetch_range` is not registered at all
 
-### MCP Tools (10 total)
+### MCP Tools
 
-Discovery tools (no billing): `list_datasets`, `list_publishers`, `list_schemas`, `list_fields`, `get_dataset_range`, `get_dataset_condition`, `list_unit_prices`, `resolve_symbols`
+Metadata tools, in both servers (no billing): `list_datasets`, `list_publishers`, `list_schemas`, `list_fields`, `get_dataset_range`, `get_dataset_condition`, `list_unit_prices`, `resolve_symbols`, `get_cost`
 
-Query tools: `get_cost` (metadata only), `get_range` (incurs billing, returns JSON)
+Data tools, in `dbn-go-mcp-data` only: `fetch_range` (incurs billing), and the cache tools `query_cache`, `describe_cache`, `list_cache`, `clear_cache` (no billing)
 
 ### Adding New Tools
 
-1. Define the tool with `mcp.NewTool()` in `registerTools()`, using `mcp.WithDescription()` and typed parameters
+1. Define the tool with `mcp.NewTool()`, using `mcp.WithDescription()` and typed parameters: in `RegisterMetaTools()` (`internal/mcp_meta/tools.go`) for a metadata tool, which both servers then have, or in `RegisterDataTools()` (`cmd/dbn-go-mcp-data/internal/mcp_data/tools.go`) for a data or cache tool
 2. Write a handler `func(ctx, mcp.CallToolRequest) (*mcp.CallToolResult, error)` — return errors via `mcp.NewToolResultErrorf()`, not as Go errors
-3. For tools using dataset/schema/symbol/date params, reuse `parseCommonParams()`
+3. For tools using dataset/schema/symbol/date params, reuse `mcp_meta.ParseCommonParams()`
 4. Register with `mcpServer.AddTool(tool, handler)`
+5. Add the tool to the README of each server that has it, and to that server's page under `docs/hugo/content`
 
 ## DBN Format Notes
 
@@ -201,18 +213,27 @@ Query tools: `get_cost` (metadata only), `get_range` (incurs billing, returns JS
 
 Key external deps (see `go.mod`):
 - `github.com/valyala/fastjson` - Fast JSON parsing
+- `github.com/klauspost/compress` - zstd
 - `github.com/spf13/cobra` - CLI framework
-- `github.com/charmbracelet/bubbletea/lipgloss/huh` - TUI framework
+- `charm.land/bubbletea/v2`, `bubbles/v2`, `lipgloss/v2`, `huh/v2` - TUI framework
 - `github.com/apache/arrow-go/v18` - Parquet support
 - `github.com/mark3labs/mcp-go` - MCP server
 - `github.com/onsi/ginkgo/v2` + `github.com/onsi/gomega` - Testing
 
+In the separate modules (see each one's `go.mod`):
+- `github.com/duckdb/duckdb-go/v2` - the cache of `dbn-go-mcp-data` (CGO)
+- `github.com/NimbleMarkets/flint-ntcharts` - compiles and draws the charts of `dbn-go-chart`
+- `nimbleterminal.dev/ntshim` - the flint compiler for the `dbn-go-chart` web page
+
 ## Release Process
 
 Uses **GoReleaser** (`.goreleaser.yaml`):
-- Builds 5 CLI binaries for Linux/macOS/Windows
+- Builds eight pure-Go CLI binaries for Linux/macOS/Windows, on amd64 and arm64: every command in `cmd/` except `dbn-go-mcp-data` and the dev-only `dbn-go-wasm-bench`
+- Builds `dbn-go-mcp-data` with CGO for Linux and macOS only
 - Publishes to GitHub Releases
-- Updates Homebrew tap (NimbleMarkets/homebrew-tap)
+- Updates Homebrew tap (NimbleMarkets/homebrew-tap): a formula for the pure-Go tools and a cask for `dbn-go-mcp-data`
+
+A tag also builds the Docker images (`.github/workflows/docker.yml`) and publishes the documentation site with the chart page (`.github/workflows/pages.yml`).
 
 Trigger on git tag push:
 ```bash
