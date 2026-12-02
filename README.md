@@ -313,8 +313,8 @@ We include [some tools](./cmd/README.md) to make our lives easier. [Installation
  * [`dbn-go-hist`](./cmd/README.md#dbn-go-hist): a CLI to use the Historical API
  * [`dbn-go-live`](./cmd/README.md#dbn-go-live): a simple Live API feed handler
  * [`dbn-go-live-server`](./cmd/README.md#dbn-go-live-server): a local Live API server that replays DBN files
- * [`dbn-go-mcp-meta`](./cmd/README.md#dbn-go-mcp-meta): Metadata-only MCP server (no billing risk)
- * [`dbn-go-mcp-data`](./cmd/README.md#dbn-go-mcp-data): Database-Backed Data Ingestion MCP server
+ * [`dbn-go-mcp-meta`](./cmd/dbn-go-mcp-meta/README.md): Metadata-only MCP server (no billing risk)
+ * [`dbn-go-mcp-data`](./cmd/dbn-go-mcp-data/README.md): Database-Backed Data Ingestion MCP server
  * [`dbn-go-slurp-docs`](./cmd/README.md#dbn-go-slurp-docs): a tool to scrape Databento docs for offline use
  * [`dbn-go-tui`](./cmd/README.md#dbn-go-tui): a TUI for your Databento account
 

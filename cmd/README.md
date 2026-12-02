@@ -13,8 +13,8 @@ It includes:
 
 
 There are two [Model Context Protocol (MCP)](https://www.anthropic.com/news/model-context-protocol) servers for Databento services.  This allows tools like [Claude Desktop](https://claude.ai/download) to query Databento Metadata or Claude Code to load market data into a database for querying.  Each tool has their own page:
- * [`dbn-go-mcp-meta`](#dbn-go-mcp-meta): Metadata-only MCP server (no billing risk)
- * [`dbn-go-mcp-data`](#dbn-go-mcp-data): Database-Backed Data Ingestion MCP server
+ * [`dbn-go-mcp-meta`](./dbn-go-mcp-meta/README.md): Metadata-only MCP server (no billing risk)
+ * [`dbn-go-mcp-data`](./dbn-go-mcp-data/README.md): Database-Backed Data Ingestion MCP server
 
 ----
 
@@ -147,7 +147,7 @@ Use "dbn-go-file [command] --help" for more information about a command.
 
 ### `dbn-go-file parquet`
 
-`dbn-go-file parquet` is a command to generate [Parquet files](https://parquet.apache.org) from DBN files.  This tools strives to have the same output as the `to_parquet` function [in Databento's Python SDK](https://databento.com/docs/api-reference-historical/helpers/dbn-store-to-parquet?historical=python&live=python&reference=python).  The included simple  [`dbn_to_parquet.py`](./dbn_to_parquet.py) script uses that Python SDK to create tests.
+`dbn-go-file parquet` is a command to generate [Parquet files](https://parquet.apache.org) from DBN files.  This tools strives to have the same output as the `to_parquet` function [in Databento's Python SDK](https://databento.com/docs/api-reference-historical/helpers/dbn-store-to-parquet?historical=python&live=python&reference=python).  The included simple  [`dbn_to_parquet.py`](../dbn_to_parquet.py) script uses that Python SDK to create tests.
 
 ```sh
 ./dbn_to_parquet.py tests/data/test_data.ohlcv-1s.dbn
