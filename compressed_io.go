@@ -59,35 +59,59 @@ func MakeCompressedWriter(filename string, useZstd bool) (io.Writer, func(), err
 ///////////////////////////////////////////////////////////////////////////////
 
 // Returns a io.Reader for the given filename, or os.Stdin if filename is "-". Also returns a closing function to defer.
-// For os.Stdin the closer does nothing: standard input is left open.
+// For os.Stdin the closer leaves standard input open.
 // If the filename ends in ".zst" or ".zstd", or if useZstd is true, the reader will zstd-decompress the input.
+//
+// A zstd reader decodes ahead of the caller in goroutines of its own. The closer ends them,
+// so close the reader also when you stop reading before the end.
 func MakeCompressedReader(filename string, useZstd bool) (io.Reader, io.Closer, error) {
-	var reader io.Reader
-	var closer io.Closer
-
+	source, closer := os.Stdin, io.NopCloser(os.Stdin)
 	if filename != "-" {
-		if file, err := os.Open(filename); err == nil {
-			reader, closer = file, file
-		} else {
+		file, err := os.Open(filename)
+		if err != nil {
 			return nil, nil, err
 		}
-	} else {
-		reader, closer = os.Stdin, io.NopCloser(os.Stdin)
+		source, closer = file, file
+	}
+	if !useZstd && !strings.HasSuffix(filename, ".zst") && !strings.HasSuffix(filename, ".zstd") {
+		return source, closer, nil
 	}
 
-	var err error
-	if useZstd || strings.HasSuffix(filename, ".zst") || strings.HasSuffix(filename, ".zstd") {
-		reader, err = zstd.NewReader(reader)
-	}
-
+	decoder, err := zstd.NewReader(source)
 	if err != nil {
-		// clean up file
-		if closer != nil {
-			closer.Close()
-		}
+		closer.Close() // clean up file
 		return nil, nil, err
 	}
-	return reader, closer, nil
+	info, err := source.Stat()
+	return decoder, &zstdSourceCloser{
+		decoder: decoder,
+		source:  closer,
+		waits:   err != nil || !info.Mode().IsRegular(),
+	}, nil
+}
+
+// zstdSourceCloser closes a zstd decoder and what it reads.
+type zstdSourceCloser struct {
+	decoder *zstd.Decoder
+	source  io.Closer
+	waits   bool // a read of the source can wait for input: it is not a regular file
+}
+
+// Close ends the decoder and closes its source. It does not wait for input.
+//
+// The decoder reads ahead, and closing it waits for the read it is in. A
+// regular file answers that read at once. A pipe, a named pipe or a terminal
+// can have nothing to give for as long as the program runs, and closing a file
+// does not always end a read of it. So there the decoder is left to end when
+// its read does: when the source next gives something, or ends.
+func (c *zstdSourceCloser) Close() error {
+	if !c.waits {
+		c.decoder.Close()
+		return c.source.Close()
+	}
+	err := c.source.Close() // where it can, this ends the read
+	go c.decoder.Close()
+	return err
 }
 
 ///////////////////////////////////////////////////////////////////////////////
