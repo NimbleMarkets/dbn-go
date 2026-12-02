@@ -25,9 +25,11 @@ jobs:
         with:
           submodules: true
 
+      # The chart page's module asks for a later Go than the root go.mod
+      # names. The newest 1.26 serves both without a second download.
       - uses: actions/setup-go@v7
         with:
-          go-version-file: go.mod
+          go-version: '1.26'
 
       - name: Setup Hugo
         uses: peaceiris/actions-hugo@v3

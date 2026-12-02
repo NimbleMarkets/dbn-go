@@ -91,6 +91,8 @@ tasks:
       - hist/*.go
       - internal/**/*.go
       - live/*.go
+      - replay/*.go
+      - levels/*.go
       - cmd/**/*.go
 
   go-tidy-check:
@@ -296,6 +298,9 @@ tasks:
     desc: 'Build dbn-go-file'
     deps: [go-tidy]
     sources:
+      # A module file changes what is built without a .go file changing.
+      - go.mod
+      - go.sum
       - ./*.go
       - internal/**/*.go
       - cmd/dbn-go-file/*.go
@@ -308,6 +313,9 @@ tasks:
     desc: 'Build dbn-go-hist'
     deps: [go-tidy]
     sources:
+      # A module file changes what is built without a .go file changing.
+      - go.mod
+      - go.sum
       - ./*.go
       - hist/*.go
       - internal/**/*.go
@@ -365,6 +373,9 @@ tasks:
     desc: 'Build dbn-go-live'
     deps: [go-tidy]
     sources:
+      # A module file changes what is built without a .go file changing.
+      - go.mod
+      - go.sum
       - ./*.go
       - live/*.go
       - internal/version/*.go
@@ -378,6 +389,9 @@ tasks:
     desc: 'Build dbn-go-live-server'
     deps: [go-tidy]
     sources:
+      # A module file changes what is built without a .go file changing.
+      - go.mod
+      - go.sum
       - ./*.go
       - live/*.go
       - internal/version/*.go
@@ -398,6 +412,9 @@ tasks:
     desc: 'Build dbn-go-mcp-meta'
     deps: [go-tidy]
     sources:
+      # A module file changes what is built without a .go file changing.
+      - go.mod
+      - go.sum
       - ./*.go
       - hist/*.go
       - internal/**/*.go
@@ -413,6 +430,11 @@ tasks:
     env:
       CGO_ENABLED: "1"
     sources:
+      # A module file changes what is built without a .go file changing.
+      - go.mod
+      - go.sum
+      - cmd/dbn-go-mcp-data/go.mod
+      - cmd/dbn-go-mcp-data/go.sum
       - ./*.go
       - hist/*.go
       - internal/**/*.go
@@ -426,6 +448,9 @@ tasks:
     desc: 'Build dbn-go-tui'
     deps: [go-tidy]
     sources:
+      # A module file changes what is built without a .go file changing.
+      - go.mod
+      - go.sum
       - ./*.go
       - hist/*.go
       - internal/**/*.go
@@ -439,6 +464,11 @@ tasks:
     desc: 'Build dbn-go-slurp-docs'
     deps: [go-tidy]
     sources:
+      # A module file changes what is built without a .go file changing.
+      - go.mod
+      - go.sum
+      - cmd/dbn-go-slurp-docs/go.mod
+      - cmd/dbn-go-slurp-docs/go.sum
       - cmd/dbn-go-slurp-docs/*.go
       - internal/version/*.go
     generates:
@@ -450,6 +480,11 @@ tasks:
     desc: 'Build dbn-go-chart'
     deps: [go-tidy]
     sources:
+      # A module file changes what is built without a .go file changing.
+      - go.mod
+      - go.sum
+      - cmd/dbn-go-chart/go.mod
+      - cmd/dbn-go-chart/go.sum
       - ./*.go
       - cmd/dbn-go-chart/*.go
       - internal/version/*.go
@@ -468,6 +503,14 @@ tasks:
     desc: 'Test Go (offline-safe)'
     deps: [go-tidy]
     sources:
+      # A module file changes what is built without a .go file changing.
+      - go.mod
+      - go.sum
+      - cmd/dbn-go-mcp-data/go.mod
+      - cmd/dbn-go-mcp-data/go.sum
+      - cmd/dbn-go-chart/go.mod
+      - cmd/dbn-go-chart/go.sum
+      - cmd/dbn-go-chart/web/*
       - ./*.go
       - cmd/dbn-go-file/*.go
       - cmd/dbn-go-hist/*.go
@@ -477,9 +520,13 @@ tasks:
       - cmd/dbn-go-mcp-data/**/*.go
       - cmd/dbn-go-chart/*.go
       - cmd/dbn-go-tui/*.go
+      - cmd/dbn-go-wasm-bench/**/*.go
       - hist/*.go
       - internal/**/*.go
       - live/*.go
+      - replay/*.go
+      - levels/*.go
+      - levels/testdata/*
     cmds:
       - go test ./...
       - go -C ./cmd/dbn-go-mcp-data test ./...
