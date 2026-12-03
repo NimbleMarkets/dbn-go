@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 
+	dbn_hist "github.com/NimbleMarkets/dbn-go/hist"
 	dbn_tui "github.com/NimbleMarkets/dbn-go/internal/tui"
 	"github.com/NimbleMarkets/dbn-go/internal/version"
 	"github.com/spf13/pflag"
@@ -49,6 +50,11 @@ func main() {
 		fmt.Fprintf(os.Stderr, "--limit cannot be negative\n")
 		return
 	}
+
+	// The API's warnings are logged to stderr unless they are handled, and a
+	// log line would be written across the screen. They were not shown
+	// before there was a handler, and are not shown now.
+	dbn_hist.SetWarningHandler(nil)
 
 	err := dbn_tui.Run(config)
 	if err != nil {

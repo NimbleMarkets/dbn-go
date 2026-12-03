@@ -58,6 +58,8 @@ var httpClient = newHTTPClient(responseHeaderTimeout)
 
 //////////////////////////////////////////////////////////////////////////////
 
+// databentoGetRequest makes a GET request and returns the body of a response
+// that served data. What the API said besides goes to the warning handler.
 func databentoGetRequest(urlStr string, apiKey string) ([]byte, error) {
 	apiUrl, err := url.Parse(urlStr)
 	if err != nil {
@@ -67,31 +69,41 @@ func databentoGetRequest(urlStr string, apiKey string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	body, info, err := databentoDo(req, apiKey)
+	reportResponseInfo(apiUrl.String(), info)
+	return body, err
+}
 
+// databentoDo sends req with the API key and reads the whole response. It
+// returns the body of a response that served data, and what the API said of
+// any response it got. A response of any other status is an error that holds
+// the body.
+func databentoDo(req *http.Request, apiKey string) ([]byte, ResponseInfo, error) {
 	auth := base64.StdEncoding.EncodeToString([]byte(apiKey + ":"))
 	req.Header.Add("Authorization", "Basic "+auth)
 
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, ResponseInfo{}, err
 	}
 	defer resp.Body.Close()
+	info := responseInfo(resp)
 
-	badStatusCode := (resp.StatusCode != http.StatusOK)
+	badStatusCode := !servedData(resp.StatusCode)
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		if badStatusCode {
-			return nil, fmt.Errorf("HTTP %d %s %s %w", resp.StatusCode, resp.Status, string(body), err)
+			return nil, info, fmt.Errorf("HTTP %d %s %s %w", resp.StatusCode, resp.Status, string(body), err)
 		}
-		return nil, err
+		return nil, info, err
 	}
 
 	if badStatusCode {
-		return nil, fmt.Errorf("HTTP %d %s %s", resp.StatusCode, resp.Status, string(body))
+		return nil, info, fmt.Errorf("HTTP %d %s %s", resp.StatusCode, resp.Status, string(body))
 	}
 
-	return body, nil
+	return body, info, nil
 }
 
 //////////////////////////////////////////////////////////////////////////////
@@ -99,13 +111,14 @@ func databentoGetRequest(urlStr string, apiKey string) ([]byte, error) {
 // maxErrorBody is how much of an error response is kept for the error message.
 const maxErrorBody = 4 << 10
 
-// databentoPostFormStream posts the form and copies a successful response to
-// w as it arrives. It returns the number of bytes written. An error response
-// is not written to w; the start of it becomes the error.
-func databentoPostFormStream(urlStr string, apiKey string, form url.Values, accept string, w io.Writer) (int64, error) {
+// databentoPostFormStream posts the form and copies a response that served
+// data to w as it arrives. It returns the number of bytes written, and what
+// the API said of any response it got. An error response is not written to
+// w; the start of it becomes the error.
+func databentoPostFormStream(urlStr string, apiKey string, form url.Values, accept string, w io.Writer) (int64, ResponseInfo, error) {
 	req, err := http.NewRequest("POST", urlStr, strings.NewReader(form.Encode()))
 	if err != nil {
-		return 0, err
+		return 0, ResponseInfo{}, err
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	if accept != "" {
@@ -116,58 +129,46 @@ func databentoPostFormStream(urlStr string, apiKey string, form url.Values, acce
 
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return 0, err
+		return 0, ResponseInfo{}, err
 	}
 	defer resp.Body.Close()
+	info := responseInfo(resp)
 
-	if resp.StatusCode != http.StatusOK {
+	if !servedData(resp.StatusCode) {
 		detail, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
-		return 0, fmt.Errorf("HTTP %s %s", resp.Status, strings.TrimSpace(string(detail)))
+		return 0, info, fmt.Errorf("HTTP %s %s", resp.Status, strings.TrimSpace(string(detail)))
 	}
-	return io.Copy(w, resp.Body)
+	n, err := io.Copy(w, resp.Body)
+	return n, info, err
 }
 
 //////////////////////////////////////////////////////////////////////////////
 
+// databentoPostFormRequest posts the form and returns the body of a response
+// that served data. What the API said besides goes to the warning handler.
 func databentoPostFormRequest(urlStr string, apiKey string, form url.Values, accept string) ([]byte, error) {
+	body, info, err := databentoPostForm(urlStr, apiKey, form, accept)
+	reportResponseInfo(urlStr, info)
+	return body, err
+}
+
+// databentoPostForm is databentoPostFormRequest, returning what the API said
+// in place of reporting it.
+func databentoPostForm(urlStr string, apiKey string, form url.Values, accept string) ([]byte, ResponseInfo, error) {
 	apiUrl, err := url.Parse(urlStr)
 	if err != nil {
-		return nil, err
+		return nil, ResponseInfo{}, err
 	}
 
 	formBody := strings.NewReader(form.Encode())
 	req, err := http.NewRequest("POST", apiUrl.String(), formBody)
 	if err != nil {
-		return nil, err
+		return nil, ResponseInfo{}, err
 	}
 
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	if accept != "" {
 		req.Header.Set("Accept", accept)
 	}
-
-	auth := base64.StdEncoding.EncodeToString([]byte(apiKey + ":"))
-	req.Header.Add("Authorization", "Basic "+auth)
-
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	badStatusCode := (resp.StatusCode != http.StatusOK)
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		if badStatusCode {
-			return nil, fmt.Errorf("HTTP %d %s %s %w", resp.StatusCode, resp.Status, string(body), err)
-		}
-		return nil, err
-	}
-
-	if badStatusCode {
-		return nil, fmt.Errorf("HTTP %d %s %s", resp.StatusCode, resp.Status, string(body))
-	}
-
-	return body, nil
+	return databentoDo(req, apiKey)
 }
