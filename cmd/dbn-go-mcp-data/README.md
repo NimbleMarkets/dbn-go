@@ -51,7 +51,7 @@ These are identical to those in `dbn-go-mcp-meta`:
 |------|--------|-------------|
 | `fetch_range` | `dataset`, `schema`, `symbols`, `start`, `end`, `stype_in`?, `stype_out`?, `force`? | Fetches market data and caches as Parquet. Returns metadata (view name, record count, size). **Incurs billing.** |
 
-Supported schemas for `fetch_range`: `ohlcv-1s`, `ohlcv-1m`, `ohlcv-1h`, `ohlcv-1d`, `trades`, `mbp-1`, `mbp-10`, `tbbo`, `cmbp-1`, `bbo-1s`, `bbo-1m`, `imbalance`, `statistics`, `status`.
+`fetch_range` supports every schema: `mbo`, `mbp-1`, `mbp-10`, `tbbo`, `trades`, `ohlcv-1s`, `ohlcv-1m`, `ohlcv-1h`, `ohlcv-1d`, `ohlcv-eod`, `definition`, `statistics`, `status`, `imbalance`, `cmbp-1`, `cbbo-1s`, `cbbo-1m`, `tcbbo`, `bbo-1s` and `bbo-1m`. The full-depth schemas, `mbo` and `mbp-10`, are by far the largest and most costly to download; the spending limits below apply to them as to any other.
 
 ### Cache Tools (no billing)
 

@@ -153,12 +153,12 @@ Use "dbn-go-file [command] --help" for more information about a command.
  * Timestamps are UTC nanoseconds and prices are 64-bit floats.  An undefined one is null: `UNDEF_PRICE` prices (for example `bid_px_00` on a one-sided book, or `price` in a `bbo-1m` interval with no trade), and `UNDEF_TIMESTAMP` or any other timestamp too large for a signed 64-bit integer.
  * `symbol` is looked up at the record's `ts_recv` when the schema has one, and at `ts_event` for OHLCV bars.  It is null for an instrument the file's metadata maps to no symbol on that day.
  * Every other column is required, that is, it cannot be null.  A character field such as `action` or `side` is a string of one character, and an empty string where the record has none.
- * A file keeps the columns of its own DBN version.  Statistics of DBN version 1 or 2 have a 32-bit `quantity`, and those of version 3 a 64-bit one.
+ * A file keeps the columns of its own DBN version.  Statistics of DBN version 1 or 2 have a 32-bit `quantity`, and those of version 3 a 64-bit one.  Instrument definitions of version 1 or 2 have the four fields that version 3 dropped, such as `trading_reference_price`, and those of version 3 have the `leg_` fields of a multi-leg instrument.
  * The file is compressed with Zstandard, and carries the DBN metadata as JSON under the key `databento:metadata`.
 
 Two keys that the Python SDK also writes are left out: `ARROW:schema`, which repeats the Parquet schema for Arrow readers, and `pandas`, which tells `pandas.read_parquet` to make the first column the index.  With pandas, call `set_index` on the first column for the same result.
 
-These schemas are converted: `trades`, `mbp-1`, `mbp-10`, `tbbo`, `bbo-1s`, `bbo-1m`, `cmbp-1`, `ohlcv-1s`, `ohlcv-1m`, `ohlcv-1h`, `ohlcv-1d`, `statistics`, `status` and `imbalance`.
+Every schema is converted: `mbo`, `mbp-1`, `mbp-10`, `tbbo`, `trades`, `ohlcv-1s`, `ohlcv-1m`, `ohlcv-1h`, `ohlcv-1d`, `ohlcv-eod`, `definition`, `statistics`, `status`, `imbalance`, `cmbp-1`, `cbbo-1s`, `cbbo-1m`, `tcbbo`, `bbo-1s` and `bbo-1m`. A file of mixed schemas, such as a capture of a live session, is not: it has no one set of columns.
 
 The included [`dbn_to_parquet.py`](../dbn_to_parquet.py) script writes the same file with the Python SDK (version 0.91 or later, which is when its layout became this one), to compare the two:
 

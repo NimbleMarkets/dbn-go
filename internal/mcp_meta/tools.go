@@ -66,6 +66,7 @@ var ValidSchemas = []string{
 	"ohlcv-1m",
 	"ohlcv-1h",
 	"ohlcv-1d",
+	"ohlcv-eod",
 	"definition",
 	"imbalance",
 	"statistics",

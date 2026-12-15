@@ -4,6 +4,7 @@ package file
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/NimbleMarkets/dbn-go"
 )
@@ -39,6 +40,14 @@ func colU64[R any](name string, get func(*R) uint64) column[R] {
 	return column[R]{field: field{name, kindU64}, num: get}
 }
 
+func colI8[R any](name string, get func(*R) int8) column[R] {
+	return column[R]{field: field{name, kindI8}, num: func(r *R) uint64 { return uint64(get(r)) }}
+}
+
+func colI16[R any](name string, get func(*R) int16) column[R] {
+	return column[R]{field: field{name, kindI16}, num: func(r *R) uint64 { return uint64(get(r)) }}
+}
+
 func colI32[R any](name string, get func(*R) int32) column[R] {
 	return column[R]{field: field{name, kindI32}, num: func(r *R) uint64 { return uint64(get(r)) }}
 }
@@ -57,6 +66,12 @@ func colPx[R any](name string, get func(*R) int64) column[R] {
 
 func colChar[R any](name string, get func(*R) byte) column[R] {
 	return column[R]{field: field{name, kindChar}, num: func(r *R) uint64 { return uint64(get(r)) }}
+}
+
+// colStr is a column of a fixed-length, zero-terminated string. get returns
+// the whole field.
+func colStr[R any](name string, get func(*R) []byte) column[R] {
+	return column[R]{field: field{name, kindStr}, str: get}
 }
 
 // headerColumns are the columns of the header every record begins with.
@@ -163,6 +178,8 @@ func (t *recordTable[R]) appendRecord(record *R, sink *parquetSink) (indexTs uin
 // schema whose record changed between versions.
 func rowSourceFor(schema dbn.Schema, version uint8) rowSource {
 	switch schema {
+	case dbn.Schema_Mbo:
+		return mboTable
 	case dbn.Schema_Trades:
 		return tradeTable
 	case dbn.Schema_Mbp1, dbn.Schema_Tbbo:
@@ -171,9 +188,11 @@ func rowSourceFor(schema dbn.Schema, version uint8) rowSource {
 		return mbp10Table
 	case dbn.Schema_Bbo1S, dbn.Schema_Bbo1M:
 		return bboTable
-	case dbn.Schema_Cmbp1:
+	case dbn.Schema_Cmbp1, dbn.Schema_Tcbbo:
 		return cmbp1Table
-	case dbn.Schema_Ohlcv1S, dbn.Schema_Ohlcv1M, dbn.Schema_Ohlcv1H, dbn.Schema_Ohlcv1D:
+	case dbn.Schema_Cbbo1S, dbn.Schema_Cbbo1M:
+		return cbboTable
+	case dbn.Schema_Ohlcv1S, dbn.Schema_Ohlcv1M, dbn.Schema_Ohlcv1H, dbn.Schema_Ohlcv1D, dbn.Schema_OhlcvEod:
 		return ohlcvTable
 	case dbn.Schema_Status:
 		return statusTable
@@ -184,12 +203,71 @@ func rowSourceFor(schema dbn.Schema, version uint8) rowSource {
 			return statV1Table
 		}
 		return statTable
+	case dbn.Schema_Definition:
+		switch version {
+		case dbn.HeaderVersion1:
+			return definitionV1Table
+		case dbn.HeaderVersion2:
+			return definitionV2Table
+		}
+		return definitionTable
 	default:
 		return nil
 	}
 }
 
+// decodeConsolidated returns a decoder of the scanner's current record as a
+// consolidated record, which must have one of rtypes. The library reads the
+// four consolidated record types with one struct, so the generic decoder
+// takes only the first of them.
+func decodeConsolidated(rtypes ...dbn.RType) func(*dbn.DbnScanner) (*dbn.Cmbp1Msg, error) {
+	return func(scanner *dbn.DbnScanner) (*dbn.Cmbp1Msg, error) {
+		header, err := scanner.GetLastHeader()
+		if err != nil {
+			return nil, err
+		}
+		if !slices.Contains(rtypes, header.RType) {
+			return nil, fmt.Errorf("expected a record of type %v, but found %s", rtypes, header.RType)
+		}
+		raw := scanner.GetLastRecord()
+		if size := scanner.GetLastSize(); size < len(raw) {
+			raw = raw[:size]
+		}
+		record := &dbn.Cmbp1Msg{}
+		if err := record.Fill_Raw(raw); err != nil {
+			return nil, err
+		}
+		return record, nil
+	}
+}
+
 ///////////////////////////////////////////////////////////////////////////////
+
+var mboTable = func() *recordTable[dbn.MboMsg] {
+	type R = dbn.MboMsg
+	header := func(r *R) *dbn.RHeader { return &r.Header }
+	return &recordTable[R]{
+		name:    "MboMsg",
+		header:  header,
+		indexTs: func(r *R) uint64 { return r.TsRecv },
+		decode:  dbn.DbnScannerDecode[R],
+		columns: joinColumns(
+			[]column[R]{colTs("ts_recv", func(r *R) uint64 { return r.TsRecv })},
+			headerColumns(header),
+			[]column[R]{
+				colChar("action", func(r *R) byte { return r.Action }),
+				colChar("side", func(r *R) byte { return r.Side }),
+				colPx("price", func(r *R) int64 { return r.Price }),
+				colU32("size", func(r *R) uint32 { return r.Size }),
+				colU8("channel_id", func(r *R) uint8 { return r.ChannelID }),
+				colU64("order_id", func(r *R) uint64 { return r.OrderID }),
+				colU8("flags", func(r *R) uint8 { return r.Flags }),
+				colI32("ts_in_delta", func(r *R) int32 { return r.TsInDelta }),
+				colU32("sequence", func(r *R) uint32 { return r.Sequence }),
+			},
+		),
+	}
+}()
 
 var tradeTable = func() *recordTable[dbn.Mbp0Msg] {
 	type R = dbn.Mbp0Msg
@@ -301,7 +379,7 @@ var cmbp1Table = func() *recordTable[dbn.Cmbp1Msg] {
 		name:    "Cmbp1Msg",
 		header:  header,
 		indexTs: func(r *R) uint64 { return r.TsRecv },
-		decode:  dbn.DbnScannerDecode[R],
+		decode:  decodeConsolidated(dbn.RType_Cmbp1, dbn.RType_Tcbbo),
 		columns: joinColumns(
 			[]column[R]{colTs("ts_recv", func(r *R) uint64 { return r.TsRecv })},
 			headerColumns(header),
@@ -312,6 +390,31 @@ var cmbp1Table = func() *recordTable[dbn.Cmbp1Msg] {
 				colU32("size", func(r *R) uint32 { return r.Size }),
 				colU8("flags", func(r *R) uint8 { return r.Flags }),
 				colI32("ts_in_delta", func(r *R) int32 { return r.TsInDelta }),
+			},
+			consolidatedLevelColumns(func(r *R) *dbn.ConsolidatedBidAskPair { return &r.Level }),
+		),
+	}
+}()
+
+// cbboTable is the consolidated best bid and offer sampled at an interval
+// (cbbo-1s, cbbo-1m). Its record has no action and no ts_in_delta: those
+// bytes of the layout it shares with cmbp-1 are reserved.
+var cbboTable = func() *recordTable[dbn.Cmbp1Msg] {
+	type R = dbn.Cmbp1Msg
+	header := func(r *R) *dbn.RHeader { return &r.Header }
+	return &recordTable[R]{
+		name:    "CbboMsg",
+		header:  header,
+		indexTs: func(r *R) uint64 { return r.TsRecv },
+		decode:  decodeConsolidated(dbn.RType_Cbbo1S, dbn.RType_Cbbo1M),
+		columns: joinColumns(
+			[]column[R]{colTs("ts_recv", func(r *R) uint64 { return r.TsRecv })},
+			headerColumns(header),
+			[]column[R]{
+				colChar("side", func(r *R) byte { return r.Side }),
+				colPx("price", func(r *R) int64 { return r.Price }),
+				colU32("size", func(r *R) uint32 { return r.Size }),
+				colU8("flags", func(r *R) uint8 { return r.Flags }),
 			},
 			consolidatedLevelColumns(func(r *R) *dbn.ConsolidatedBidAskPair { return &r.Level }),
 		),

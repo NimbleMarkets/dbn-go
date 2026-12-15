@@ -28,7 +28,7 @@ dbn-go-file split --dest output/ data/*.dbn
 
 `dbn-go-file parquet` writes a Parquet file with the layout of the one Databento's Python SDK writes with `to_parquet`: the record's fields in Databento's order, starting with `ts_recv` (`ts_event` for OHLCV bars) and ending with `symbol`; timestamps in UTC nanoseconds and prices as floats, null when undefined; Zstandard compression; and the DBN metadata as JSON under the key `databento:metadata`.
 
-It converts `trades`, `mbp-1`, `mbp-10`, `tbbo`, `bbo-1s`, `bbo-1m`, `cmbp-1`, `ohlcv-1s`, `ohlcv-1m`, `ohlcv-1h`, `ohlcv-1d`, `statistics`, `status` and `imbalance`.
+It converts every schema, from `mbo` to `definition`. A file of mixed schemas is not converted: it has no one set of columns.
 
 ## Command Reference
 
