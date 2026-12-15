@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-This release is about playing recorded market data back: to Live clients, to a program that draws it, and in a browser. It also adds a command that charts DBN files, and reads the version 1 instrument definitions that Databento still sends for most datasets. Thanks to Marcus Felker (@mfelker), whose work is behind the live server.
+This release is about playing recorded market data back: to Live clients, to a program that draws it, and in a browser. It also adds a command that charts DBN files, and reads the version 1 instrument definitions that Databento still sends for most datasets. Parquet files change layout to match Databento's own; see the upgrade notes. Thanks to Marcus Felker (@mfelker), whose work is behind the live server.
 
 ### Highlights
 
@@ -13,11 +13,22 @@ This release is about playing recorded market data back: to Live clients, to a p
  * **Charts of DBN files.** `dbn-go-chart` draws a DBN file, or a part of it, as an interactive chart in the terminal, as a PNG, or as a web page. It also runs [in the browser](https://nimblemarkets.github.io/dbn-go/chart/): drop a DBN file on the page to chart it, without uploading it.
  * **Version 1 instrument definitions.** Reading one used to be an error. Databento's documentation says most datasets are still served in version 1, so a definition file downloaded from one of them could not be read at all.
  * **Cut and merge streams.** `Trim` cuts a DBN stream to a time window, symbols and publishers without re-encoding it, and `TemporalMerger` merges streams in time order.
+ * **Parquet files like Databento's.** `dbn-go-file parquet` and the cache of `dbn-go-mcp-data` now write the layout that Databento's Python client writes: its column order, its nulls, Zstandard compression, and the DBN metadata inside the file. This changes the output for the same input.
  * **Downloads that stream.** `hist.GetRangeToWriter` and `dbn-go-hist get-range` write a response as it arrives, and `get-range` no longer empties its output file before the download has succeeded.
 
 ### Upgrade notes
 
+ * **Parquet layout.** `dbn-go-file parquet` writes a different file for the same DBN than v0.12.0 did. It is now the file that `to_parquet` in Databento's Python client (0.91 and later) writes with its defaults. Column names are unchanged, and so are the types that readers such as DuckDB and pandas report, apart from what is listed here. Check anything that reads these files by column position, tests `symbol` against an empty string, or cannot read Zstandard:
+   * Columns are in Databento's order. `ts_recv` is first (`ts_event` for OHLCV bars, which have no `ts_recv`) and `symbol` is last. That timestamp used to be last, after `symbol`. Statistics columns are reordered as well.
+   * `symbol` is null for a record whose instrument the file's metadata maps to no symbol. It was an empty string.
+   * A character field with no value, such as `side` in some records, is an empty string. It was a string holding a zero byte.
+   * A timestamp too large for a signed 64-bit integer is null. Only the undefined value was null; any other such value was written as a negative time.
+   * Statistics from a DBN version 1 or 2 file keep that version's 32-bit `quantity`, whose undefined value is 2147483647. They were written with version 3's 64-bit `quantity`.
+   * Only timestamps, prices and `symbol` can be null. Every column was declared optional, though the others never held a null.
+   * The file is compressed with Zstandard. It was Snappy.
+   * The file carries the DBN metadata as JSON under the key `databento:metadata`.
  * **Statistics without a quantity.** A statistic read from a DBN version 1 or 2 file that has no quantity now has `StatMsgV3_UNDEF_STAT_QUANTITY` (9223372036854775807) as its `Quantity`, where it had 2147483647. Code that tests an upgraded quantity against 2147483647 should test against the constant.
+ * **MCP cache.** The first time the new `dbn-go-mcp-data` starts, it rebuilds its cached Parquet files in the new layout from the DBN it kept beside them. Nothing is downloaded or billed. The views then list `ts_recv` first and `symbol` last, and a query that finds records with no symbol by `symbol = ''` needs `symbol IS NULL`. The cache writes every file with the columns of DBN version 3, so statistics `quantity` stays 64-bit there, and a missing quantity is 9223372036854775807 whatever version the file was downloaded in. Entries cached by v0.11.0 have no DBN to rebuild from and keep their old layout.
 
 ### Details
 
@@ -38,6 +49,9 @@ This release is about playing recorded market data back: to Live clients, to a p
  * `TemporalMerger` can order by event time, and can order an OHLCV bar by the end of its interval so that it does not arrive before the trades it summarizes: `NewTemporalMergerOrdered` and `MergeOrder`. The default order is unchanged. `PeekRecord` returns the next record without consuming it.
  * Add `Trim`, which cuts a DBN stream to a time window, a set of symbols and a set of publishers without re-encoding a record. The output keeps the source's DBN version, and its metadata (time range, symbols and symbol mappings) is rewritten to be true of what was kept. The same cut gives the same bytes however much more the source held.
  * Publishers are synced with DBN 0.77. This adds the HKEX off-market trade publishers `Publisher_XhkgOmdcXoff` (`XHKG.OMDC.XOFF`) and `Publisher_XhkfOmddXoff` (`XHKF.OMDD.XOFF`), both at the venue `XOFF`. `PUBLISHER_COUNT` is now 157. Venues and datasets are unchanged.
+ * Parquet output follows the Parquet encoder of Databento's DBN library, version 0.77, as its Python client uses it: each record's columns and their order, their types, which can be null, Zstandard at level 3, and the DBN metadata as JSON under `databento:metadata`. The column lists are held to upstream's by a test. Two keys that the Python client also writes are left out: `ARROW:schema`, which repeats the schema for Arrow readers, and `pandas`, which makes the first column the index when pandas reads the file. See the upgrade notes for what changed, and [`cmd/README.md`](cmd/README.md#dbn-go-file-parquet) for the layout.
+ * `dbn-go-file parquet` writes rows in batches of 65,536, into row groups of up to 1,048,576 rows, where it wrote one value at a time into a single row group. It no longer leaves an empty `.parquet` file behind for a schema it cannot convert.
+ * Parquet files of a stream with `ts_out` have a `ts_out` column, before `symbol`. The send time was dropped.
  * hist: Add `GetRangeToWriter`, which copies a `timeseries.get_range` response to an `io.Writer` as it arrives instead of holding it in memory.
  * hist: Fix a request that succeeded being reported as an error. The Historical API answers HTTP 206 Partial Content when it can serve only part of what was asked, such as a date range that begins before a symbol first traded, and the body is the data there is. Every status but 200 was taken as a failure, so `GetRange`, `GetRangeToWriter` and the other calls returned `HTTP 206 Partial Content` with the data in the error message. A 206 is now a success, as it is in Databento's own clients.
  * hist: Add `ResponseInfo`, which says whether a response was partial and holds the API's warnings (its `X-Warning` header). `GetRangeWithInfo` and `GetRangeToWriterWithInfo` return it with the data. The functions that return only the data pass it to a handler set with `SetWarningHandler`, which by default logs it with `slog`, so that a program does not take partial data in silence.

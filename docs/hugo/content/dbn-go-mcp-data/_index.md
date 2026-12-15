@@ -285,6 +285,8 @@ Use `--read-only` to disable `fetch_range` entirely. The server then exposes onl
 
 Data fetched via `fetch_range` is stored under `~/.dbn-go/cache/{dataset}/{schema}/`. Each cache entry is three files with the same base name: the `.parquet` file that DuckDB reads, a `.json` manifest recording the query and its cost, and the `.dbn.zst` data as downloaded from Databento. When a newer `dbn-go-mcp-data` writes Parquet differently, it rebuilds stale entries from the retained DBN at startup instead of fetching, and billing, again.
 
+The Parquet files have the layout of Databento's own Parquet files, as the `dbn-go-file parquet` command describes it, with one difference: every file has the columns of DBN version 3, whatever version it was downloaded in, so that the files of a schema read as one table. A view's first column is `ts_recv` (`ts_event` for OHLCV bars) and its last is `symbol`, which is null for a record whose instrument has no symbol.
+
 Entries cached by v0.11.0 and earlier have no retained DBN and are used as they are. A cached file with no usable manifest cannot be matched to a query, so `fetch_range` reports it as unverified and asks for `force=true`. The forced fetch does not overwrite or delete that file: it is renamed to end in `.parquet.unverified`, which keeps it on disk but out of the views. `clear_cache` removes these files with the rest of the directory.
 
 If the files of one `{dataset}/{schema}` directory cannot be read (a corrupt `.parquet` file, for example), that directory's views are left out and the reason is reported as `view_error` by `list_cache` and `error` by `describe_cache`. The other views are unaffected.

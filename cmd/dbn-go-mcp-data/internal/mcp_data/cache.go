@@ -84,6 +84,12 @@ func sqlLiteral(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
 }
 
+// cacheParquetOptions is how the cache writes its Parquet files. The files of
+// a schema are read as one table, so each has the columns of DBN version 3
+// whatever version its download was in; file.ParquetGroupNodeForDbnSchema is
+// their schema.
+var cacheParquetOptions = []file.ParquetOption{file.ParquetUpgradeToV3()}
+
 // schemaSupportsParquet returns true if the schema can be converted to parquet.
 func schemaSupportsParquet(schema dbn.Schema) bool {
 	return file.ParquetGroupNodeForDbnSchema(schema) != nil
@@ -267,7 +273,7 @@ func (s *Server) writeCacheParquet(sourceFile string, forceZstdInput bool, parqu
 
 	setAside := "" // where the unverified file that was at the path now is
 	err = atomicCacheWrite(root, relParquet, 0666, func(w io.Writer) error {
-		if err := file.WriteDbnFileToParquetWriter(sourceFile, forceZstdInput, w); err != nil {
+		if err := file.WriteDbnFileToParquetWriter(sourceFile, forceZstdInput, w, cacheParquetOptions...); err != nil {
 			return err
 		}
 		switch {
@@ -464,7 +470,7 @@ func rebuildParquetFromDbn(root *os.Root, relParquet string, m CacheManifest) er
 	}
 
 	err = atomicCacheWrite(root, relParquet, 0666, func(w io.Writer) error {
-		return file.WriteDbnReaderToParquetWriter(src, true, w)
+		return file.WriteDbnReaderToParquetWriter(src, true, w, cacheParquetOptions...)
 	})
 	if err != nil {
 		return err

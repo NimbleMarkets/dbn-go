@@ -147,7 +147,20 @@ Use "dbn-go-file [command] --help" for more information about a command.
 
 ### `dbn-go-file parquet`
 
-`dbn-go-file parquet` is a command to generate [Parquet files](https://parquet.apache.org) from DBN files.  This tools strives to have the same output as the `to_parquet` function [in Databento's Python SDK](https://databento.com/docs/api-reference-historical/helpers/dbn-store-to-parquet?historical=python&live=python&reference=python).  The included simple  [`dbn_to_parquet.py`](../dbn_to_parquet.py) script uses that Python SDK to create tests.
+`dbn-go-file parquet` writes a [Parquet file](https://parquet.apache.org) beside each DBN file it is given.  The file has the layout of the one the `to_parquet` function [in Databento's Python SDK](https://databento.com/docs/api-reference-historical/helpers/dbn-store-to-parquet?historical=python&live=python&reference=python) writes with its defaults, which is that of the Parquet encoder in Databento's DBN library:
+
+ * The columns are the record's fields under Databento's names and in Databento's order, the order of its CSV.  The first is `ts_recv`, or `ts_event` for a record without one, such as an OHLCV bar.  A `ts_out` column follows the record's fields when the data has it, and the last column is `symbol`.
+ * Timestamps are UTC nanoseconds and prices are 64-bit floats.  An undefined one is null: `UNDEF_PRICE` prices (for example `bid_px_00` on a one-sided book, or `price` in a `bbo-1m` interval with no trade), and `UNDEF_TIMESTAMP` or any other timestamp too large for a signed 64-bit integer.
+ * `symbol` is looked up at the record's `ts_recv` when the schema has one, and at `ts_event` for OHLCV bars.  It is null for an instrument the file's metadata maps to no symbol on that day.
+ * Every other column is required, that is, it cannot be null.  A character field such as `action` or `side` is a string of one character, and an empty string where the record has none.
+ * A file keeps the columns of its own DBN version.  Statistics of DBN version 1 or 2 have a 32-bit `quantity`, and those of version 3 a 64-bit one.
+ * The file is compressed with Zstandard, and carries the DBN metadata as JSON under the key `databento:metadata`.
+
+Two keys that the Python SDK also writes are left out: `ARROW:schema`, which repeats the Parquet schema for Arrow readers, and `pandas`, which tells `pandas.read_parquet` to make the first column the index.  With pandas, call `set_index` on the first column for the same result.
+
+These schemas are converted: `trades`, `mbp-1`, `mbp-10`, `tbbo`, `bbo-1s`, `bbo-1m`, `cmbp-1`, `ohlcv-1s`, `ohlcv-1m`, `ohlcv-1h`, `ohlcv-1d`, `statistics`, `status` and `imbalance`.
+
+The included [`dbn_to_parquet.py`](../dbn_to_parquet.py) script writes the same file with the Python SDK (version 0.91 or later, which is when its layout became this one), to compare the two:
 
 ```sh
 ./dbn_to_parquet.py tests/data/test_data.ohlcv-1s.dbn
@@ -159,8 +172,6 @@ parquet cat tests/data/test_data.ohlcv-1s.dbn.parquet > go.parquet.txt
 diff py.parquet.txt go.parquet.txt
 ```
 
-Databento's "undefined" sentinels are written as Parquet NULLs rather than as numbers: `UNDEF_PRICE` prices (for example `bid_px_00` on a one-sided book, or `price` in a `bbo-1m` interval with no trade) and `UNDEF_TIMESTAMP` timestamps (`ts_event`, `ts_recv`, `ts_ref`). The `symbol` column is resolved at the record's `ts_recv` when the schema has one, and at `ts_event` for OHLCV bars.
-
 Parquet is a common columnar data persistance format.  For example, DuckDB [natively supports](https://duckdb.org/docs/data/parquet/overview.html) Parquet files:
 
 ```sh
@@ -168,13 +179,13 @@ $ dbn-go-file parquet tests/data/test_data.ohlcv-1s.dbn
 $ duckdb mycandles.duckdb
 D CREATE TABLE mycandles AS SELECT * FROM './tests/data/test_data.ohlcv-1s.dbn.parquet';
 D SELECT * FROM mycandles;
-┌───────┬──────────────┬───────────────┬──────────┬──────────┬──────────┬──────────┬────────┬─────────┬──────────────────────────┐
-│ rtype │ publisher_id │ instrument_id │   open   │   high   │   low    │  close   │ volume │ symbol  │         ts_event         │
-│ uint8 │    uint16    │    uint32     │  double  │  double  │  double  │  double  │ uint64 │ varchar │ timestamp with time zone │
-├───────┼──────────────┼───────────────┼──────────┼──────────┼──────────┼──────────┼────────┼─────────┼──────────────────────────┤
-│    32 │            1 │          5482 │ 372025.0 │ 372050.0 │ 372025.0 │ 372050.0 │     57 │ ESH1    │ 2020-12-28 08:00:00-05   │
-│    32 │            1 │          5482 │ 372050.0 │ 372050.0 │ 372050.0 │ 372050.0 │     13 │ ESH1    │ 2020-12-28 08:00:01-05   │
-└───────┴──────────────┴───────────────┴──────────┴──────────┴──────────┴──────────┴────────┴─────────┴──────────────────────────┘
+┌──────────────────────────┬───────┬──────────────┬───────────────┬──────────┬──────────┬──────────┬──────────┬────────┬─────────┐
+│         ts_event         │ rtype │ publisher_id │ instrument_id │   open   │   high   │   low    │  close   │ volume │ symbol  │
+│ timestamp with time zone │ uint8 │    uint16    │    uint32     │  double  │  double  │  double  │  double  │ uint64 │ varchar │
+├──────────────────────────┼───────┼──────────────┼───────────────┼──────────┼──────────┼──────────┼──────────┼────────┼─────────┤
+│ 2020-12-28 08:00:00-05   │    32 │            1 │          5482 │ 372025.0 │ 372050.0 │ 372025.0 │ 372050.0 │     57 │ ESH1    │
+│ 2020-12-28 08:00:01-05   │    32 │            1 │          5482 │ 372050.0 │ 372050.0 │ 372050.0 │ 372050.0 │     13 │ ESH1    │
+└──────────────────────────┴───────┴──────────────┴───────────────┴──────────┴──────────┴──────────┴──────────┴────────┴─────────┘
 ```
 
 ### `dbn-go-file split`

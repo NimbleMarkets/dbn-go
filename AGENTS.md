@@ -248,6 +248,7 @@ git push origin v1.x.x
 3. **DBN versions**: Maintain backward compatibility with v1 files
 4. **JSON handling**: Uses fastjson, not encoding/json, for performance
 5. **Binary layout**: Matches Databento's Rust DBN implementation
+6. **Parquet layout**: `internal/file` writes Parquet the way Databento's DBN library does (column order, types, nulls, Zstandard, the `databento:metadata` key). The columns of each record are tables in `parquet_columns.go`, held to upstream's lists by `parquet_layout_test.go`. Raise `ParquetWriterVersion` whenever the same DBN would give a different file: the `dbn-go-mcp-data` cache rebuilds its files by it
 
 ## Reference Links
 
