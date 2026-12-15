@@ -233,7 +233,7 @@ Uses **GoReleaser** (`.goreleaser.yaml`):
 - Publishes to GitHub Releases
 - Updates Homebrew tap (NimbleMarkets/homebrew-tap): a formula for the pure-Go tools and a cask for `dbn-go-mcp-data`
 
-A tag also builds the Docker images (`.github/workflows/docker.yml`) and publishes the documentation site with the chart page (`.github/workflows/pages.yml`).
+A tag also builds the Docker images (`.github/workflows/docker.yml`) and publishes the documentation site with the chart page (`.github/workflows/pages.yml`). The site's Hugo version is pinned in that workflow and its theme is a submodule pinned at a release (`docs/hugo/themes/hugo-book`); move the two together, since an older theme does not build with a newer Hugo.
 
 Trigger on git tag push:
 ```bash

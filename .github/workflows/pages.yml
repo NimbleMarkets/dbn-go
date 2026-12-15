@@ -34,12 +34,12 @@ jobs:
       - name: Setup Hugo
         uses: peaceiris/actions-hugo@v3
         with:
-          # Pinned: the build takes whatever "latest" is on the day of a release.
-          # v0.170.1 has no built-in Sass, and the theme's stylesheet then fails
-          # with "no Dart Sass binary found". Moving past 0.169.0 needs Dart
-          # Sass installed in this job.
-          hugo-version: "0.169.0"
-          extended: true
+          # Pinned: the build would otherwise take whatever "latest" is on the
+          # day of a release. The theme (docs/hugo/themes/hugo-book, a
+          # submodule pinned at its v0.16.0) asks for Hugo 0.158 or later and
+          # is plain CSS, so the standard build serves, without Sass. Move the
+          # two pins together: an older theme does not build with a newer Hugo.
+          hugo-version: "0.172.2"
 
       - name: Build CLIs
         run: |

@@ -323,12 +323,12 @@ If the files of one `{dataset}/{schema}` directory cannot be read (a corrupt `.p
 Add `dbn-go-mcp-data` to your Claude Desktop configuration file:
 
 {{< tabs "claude-desktop" >}}
-{{< tab "macOS" >}}
+{{% tab "macOS" %}}
 Edit `~/Library/Application Support/Claude/claude_desktop_config.json`:
-{{< /tab >}}
-{{< tab "Windows" >}}
+{{% /tab %}}
+{{% tab "Windows" %}}
 Edit `%APPDATA%\Claude\claude_desktop_config.json`:
-{{< /tab >}}
+{{% /tab %}}
 {{< /tabs >}}
 
 ```json
@@ -370,12 +370,12 @@ gemini mcp list
 ### GitHub Copilot CLI
 
 {{< tabs "copilot-cli" >}}
-{{< tab "macOS/Linux" >}}
+{{% tab "macOS/Linux" %}}
 Edit `~/.config/github-copilot/mcp.json`:
-{{< /tab >}}
-{{< tab "Windows" >}}
+{{% /tab %}}
+{{% tab "Windows" %}}
 Edit `%USERPROFILE%\.config\github-copilot\mcp.json`:
-{{< /tab >}}
+{{% /tab %}}
 {{< /tabs >}}
 
 ```json

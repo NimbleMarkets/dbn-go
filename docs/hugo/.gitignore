@@ -2,3 +2,8 @@
 /resources
 # The dbn-go-chart web page, built by the pages workflow
 /static/chart
+# Written by a local build: the lock, and the command pages that
+# `task docs:md:build` generates from the built commands
+/.hugo_build.lock
+/content/dbn-go-hist/command/
+/content/dbn-go-file/command/
