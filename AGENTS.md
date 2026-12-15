@@ -73,7 +73,7 @@ go test ./...
 - **Test data**: Sample DBN files in `tests/data/`
 - **API tests**: These call Databento and need the `DATABENTO_API_KEY` env var: the integration tests in `hist` (build tag `integration`), `tests/exercise_dbn-go-hist.sh` (`task test-dbn-go-hist`), and `task test-mcp-api`. `task ci` runs none of them. Its MCP smoke test starts the servers, which need a key to be set, and calls no API
 - **Commands**: `tests/exercise_*.sh` run the built commands; the `test-dbn-go-*` tasks build and run them
-- **Markdown links**: `tests/check_markdown_links.sh` checks the links between the READMEs and the other top-level documents; `task docs-check` runs it
+- **Markdown links**: `tests/check_markdown_links.sh` checks the links between the READMEs, the other top-level documents and the pages of the docs site; `task docs-check` runs it, and runs it over the generated command pages too. A page under `docs/hugo/content` links to another page with `{{< relref "/dbn-go-hist" >}}`, never with a path to its Markdown file: Hugo builds a page into a directory, so such a link is dead on the site
 
 Running tests without API calls:
 ```bash

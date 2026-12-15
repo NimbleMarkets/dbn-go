@@ -211,6 +211,14 @@ func requireHumanConfirmation(promptTitle string, verbName string) {
 ///////////////////////////////////////////////////////////////////////////////
 
 func main() {
+	addCommands()
+	err := rootCmd.Execute()
+	requireNoError(err)
+}
+
+// addCommands gives the root command its subcommands and flags. It is apart
+// from main so that a test can have the whole command without running it.
+func addCommands() {
 	cobra.OnInitialize()
 
 	rootCmd.PersistentFlags().StringVarP(&databentoApiKey, "key", "k", "", "Databento API key (or use DATABENTO_API_KEY envvar)")
@@ -338,9 +346,6 @@ func main() {
 	versionCmd.Flags().BoolVarP(&emitJSON, "json", "j", false, "Emit JSON instead of simple summary")
 	rootCmd.AddCommand(versionCmd)
 	rootCmd.SetVersionTemplate(version.String(rootCmd.Name()) + "\n")
-
-	err := rootCmd.Execute()
-	requireNoError(err)
 }
 
 ///////////////////////////////////////////////////////////////////////////////

@@ -80,8 +80,11 @@ title: "%s"
 
 `, title)
 		}
+		// A page of the built site is a directory, so a link to another
+		// page's Markdown file leads nowhere there. A relref is resolved by
+		// Hugo, which refuses to build the site when its page is missing.
 		linkHandler := func(name string) string {
-			return name
+			return fmt.Sprintf(`{{< relref "%s" >}}`, name)
 		}
 
 		if err := doc.GenMarkdownTreeCustom(rootCmd, docsOutputDir, prepender, linkHandler); err != nil {

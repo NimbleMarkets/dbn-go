@@ -230,7 +230,7 @@ databentoApiKey := os.Getenv("DATABENTO_API_KEY")
 schemas, err := dbn_hist.ListSchemas(databentoApiKey, "EQUS.MINI")
 ```
 
-The source for `dbn-go-hist` illustrates [using this `dbn_hist` module](https://github.com/NimbleMarkets/dbn-go/blob/main/cmd/dbn-go-hist/main.go#L104).
+The source for `dbn-go-hist` illustrates [using this `dbn_hist` module](./cmd/dbn-go-hist/main.go).
 
 `GetRange` returns a whole response in memory. For one too large for that, such as a day of MBO, `GetRangeToWriter` copies the response to an `io.Writer` as it arrives.
 
@@ -312,7 +312,7 @@ The general model is:
   4. Begin the stream with [`client.Start`](https://pkg.go.dev/github.com/NimbleMarkets/dbn-go/live#LiveClient.Start).
   5. Read the stream using [`client.GetDbnScanner`](https://pkg.go.dev/github.com/NimbleMarkets/dbn-go/live#LiveClient.GetDbnScanner).
 
-The source for `dbn-go-live` illustrates [using this `dbn_live` module](https://github.com/NimbleMarkets/dbn-go/blob/main/cmd/dbn-go-live/main.go#L111).
+The source for `dbn-go-live` illustrates [using this `dbn_live` module](./cmd/dbn-go-live/main.go).
 
 
 ## Tools

@@ -648,7 +648,7 @@ tasks:
       - rm -rf docs/man
 
   docs-check:
-    desc: 'Check that man pages, completions, and markdown docs can be generated, and that links between the Markdown files resolve'
+    desc: 'Check that man pages, completions, and markdown docs can be generated, and that links between the Markdown files and the pages of the docs site resolve'
     cmds:
       - |
         dir="$(mktemp -d)"
@@ -664,6 +664,9 @@ tasks:
         go run ./cmd/dbn-go-hist completion bash > "$dir/completions/dbn-go-hist.bash"
         go run ./cmd/dbn-go-hist completion fish > "$dir/completions/dbn-go-hist.fish"
         go run ./cmd/dbn-go-hist completion zsh > "$dir/completions/dbn-go-hist.zsh"
+        # The command pages are generated when the site is built, so their
+        # links to each other are checked here, where they exist.
+        ./tests/check_markdown_links.sh --hugo "$dir"/md/file/*.md "$dir"/md/hist/*.md > /dev/null
       - ./tests/check_markdown_links.sh > /dev/null
 
   docs:hugo:serve:

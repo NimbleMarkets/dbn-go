@@ -35,6 +35,14 @@ func requireNoErrorWithoutPrint(err error) {
 ///////////////////////////////////////////////////////////////////////////////
 
 func main() {
+	addCommands()
+	err := rootCmd.Execute()
+	requireNoErrorWithoutPrint(err)
+}
+
+// addCommands gives the root command its subcommands and flags. It is apart
+// from main so that a test can have the whole command without running it.
+func addCommands() {
 	cobra.OnInitialize()
 
 	rootCmd.PersistentFlags().BoolVarP(&verbose, "verbose", "v", false, "Verbose output")
@@ -62,9 +70,6 @@ func main() {
 	versionCmd.Flags().BoolVarP(&emitJSON, "json", "j", false, "Emit JSON instead of simple summary")
 	rootCmd.AddCommand(versionCmd)
 	rootCmd.SetVersionTemplate(version.String(rootCmd.Name()) + "\n")
-
-	err := rootCmd.Execute()
-	requireNoErrorWithoutPrint(err)
 }
 
 ///////////////////////////////////////////////////////////////////////////////
