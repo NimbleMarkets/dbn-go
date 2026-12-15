@@ -15,6 +15,10 @@ This release is about playing recorded market data back: to Live clients, to a p
  * **Cut and merge streams.** `Trim` cuts a DBN stream to a time window, symbols and publishers without re-encoding it, and `TemporalMerger` merges streams in time order.
  * **Downloads that stream.** `hist.GetRangeToWriter` and `dbn-go-hist get-range` write a response as it arrives, and `get-range` no longer empties its output file before the download has succeeded.
 
+### Upgrade notes
+
+ * **Statistics without a quantity.** A statistic read from a DBN version 1 or 2 file that has no quantity now has `StatMsgV3_UNDEF_STAT_QUANTITY` (9223372036854775807) as its `Quantity`, where it had 2147483647. Code that tests an upgraded quantity against 2147483647 should test against the constant.
+
 ### Details
 
  * Add `dbn-go-chart`, which charts a DBN file or a subset of it (by symbol, instrument, time range, and record limit) as an interactive terminal chart, a terminal or PNG image, an Apache ECharts page, or a flint chart document. It is a separate Go module (`cmd/dbn-go-chart`) because `flint-ntcharts` requires Go 1.26.8. When there is nothing to chart it says why. It is on the documentation site, and `tests/exercise_dbn-go-chart.sh` (part of `task ci`) runs the built command over every sample file.
@@ -51,6 +55,7 @@ This release is about playing recorded market data back: to Live clients, to a p
  * Fix a crash reading DBN from standard input. `MakeCompressedReader` returned no closer for `-`, so the `defer closer.Close()` its documentation asks for panicked, as it did in `dbn-go-file` (for example `dbn-go-file metadata -`). It now returns a closer that leaves standard input open.
  * Fix `MakeCompressedReader` leaving its zstd decoder running. A reader that stopped before the end of a large `.zst` file left the decoder's goroutines and buffers behind when it was closed, which in `dbn-go-live-server` was one set for every client that left mid-replay. Closing the reader now ends the decoder. Closing does not wait on a pipe or standard input that has nothing to give.
  * Fix `STypeFromString` to accept `nasdaq_symbol` and `cms_symbol` so `SType` values round-trip through `String()` (#30, thanks @mfelker).
+ * Fix the quantity of a statistic upgraded from DBN version 1 or 2 that has none. Those versions say a statistic has no quantity with 2147483647, the largest value of their 32-bit field, and version 3 says it with the largest value of its 64-bit one. `DecodeStatMsg`, `Visit`, `UpgradeRecordToV3` and `DbnScanner.LastRecordV3` carried the old number over, so such a statistic read as a quantity of 2147483647. They now give `StatMsgV3_UNDEF_STAT_QUANTITY`, as Databento's library does. `dbn-go-chart` drew that number as a quantity for statistics files of versions 1 and 2, and now leaves it out.
  * Fix the header of a statistic or instrument definition upgraded from an older DBN version. `DecodeStatMsg`, `DecodeInstrumentDefMsg` and `Visit` returned the version 3 record with the length of the layout it was read from, so encoding it gave a record whose header disagreed with its size. The header now carries the version 3 length, as upgraded error, system and symbol mapping records already did.
 
 ## v0.12.0 (2026-11-30)

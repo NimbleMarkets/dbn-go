@@ -117,18 +117,19 @@ var _ = Describe("DbnScanner", func() {
 			Expect(metadata.VersionNum).To(Equal(uint8(dbn.HeaderVersion1)))
 			Expect(visitor.Stats).To(HaveLen(2))
 
-			// V1 Quantity was int32 max (2147483647), should be sign-extended to int64
+			// The V1 quantity is the largest int32, which is how V1 says
+			// there is none. It becomes V3's way of saying so.
 			r0 := visitor.Stats[0]
 			Expect(r0.Header.RType).To(Equal(dbn.RType_Statistics))
 			Expect(r0.TsRecv).To(Equal(uint64(1682269536040124325)))
 			Expect(r0.Price).To(Equal(int64(100000000000)))
-			Expect(r0.Quantity).To(Equal(int64(math.MaxInt32)))
+			Expect(r0.Quantity).To(Equal(int64(dbn.StatMsgV3_UNDEF_STAT_QUANTITY)))
 			Expect(r0.Sequence).To(Equal(uint32(2)))
 			Expect(r0.StatType).To(Equal(uint16(7)))
 
 			r1 := visitor.Stats[1]
 			Expect(r1.TsRecv).To(Equal(uint64(1682269536121890092)))
-			Expect(r1.Quantity).To(Equal(int64(math.MaxInt32)))
+			Expect(r1.Quantity).To(Equal(int64(dbn.StatMsgV3_UNDEF_STAT_QUANTITY)))
 			Expect(r1.Sequence).To(Equal(uint32(7)))
 			Expect(r1.StatType).To(Equal(uint16(5)))
 		})
@@ -149,7 +150,7 @@ var _ = Describe("DbnScanner", func() {
 			r0 := visitor.Stats[0]
 			Expect(r0.TsRecv).To(Equal(uint64(1682269536040124325)))
 			Expect(r0.Price).To(Equal(int64(100000000000)))
-			Expect(r0.Quantity).To(Equal(int64(math.MaxInt32)))
+			Expect(r0.Quantity).To(Equal(int64(dbn.StatMsgV3_UNDEF_STAT_QUANTITY)))
 		})
 
 		It("should read V3 statistics natively via Visit", func() {
@@ -285,7 +286,7 @@ var _ = Describe("DbnScanner", func() {
 
 			r, err := scanner.DecodeStatMsg()
 			Expect(err).To(BeNil())
-			Expect(r.Quantity).To(Equal(int64(math.MaxInt32)))
+			Expect(r.Quantity).To(Equal(int64(dbn.StatMsgV3_UNDEF_STAT_QUANTITY)))
 			Expect(r.TsRecv).To(Equal(uint64(1682269536040124325)))
 		})
 

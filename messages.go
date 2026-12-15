@@ -82,7 +82,13 @@ func DecodeStatMsg(metadata *Metadata, body []byte) (*StatMsgV3, error) {
 		if err := v2.Fill_Raw(body); err != nil {
 			return nil, err
 		}
-		// Upgrade V2 → V3: sign-extend Quantity from int32 to int64.
+		// Upgrade V2 → V3: sign-extend Quantity from int32 to int64. A
+		// statistic with no quantity says so with the largest value of its
+		// width, so that value is upgraded too, as upstream does.
+		quantity := int64(v2.Quantity)
+		if v2.Quantity == StatMsgV2_UNDEF_STAT_QUANTITY {
+			quantity = StatMsgV3_UNDEF_STAT_QUANTITY
+		}
 		// The header says how long the record is, so it takes the V3 length.
 		header := v2.Header
 		header.Length = StatMsgV3_Size / 4
@@ -91,7 +97,7 @@ func DecodeStatMsg(metadata *Metadata, body []byte) (*StatMsgV3, error) {
 			TsRecv:       v2.TsRecv,
 			TsRef:        v2.TsRef,
 			Price:        v2.Price,
-			Quantity:     int64(v2.Quantity),
+			Quantity:     quantity,
 			Sequence:     v2.Sequence,
 			TsInDelta:    v2.TsInDelta,
 			StatType:     v2.StatType,
