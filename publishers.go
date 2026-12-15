@@ -868,9 +868,9 @@ func (d Dataset) Publishers() []Publisher {
 	case Dataset_DbixCore:
 		return []Publisher{Publisher_DbixCoreMain, Publisher_DbixCoreMsci, Publisher_DbixCoreFtse, Publisher_DbixCoreInav, Publisher_DbixCoreMstar, Publisher_DbixCoreCccy, Publisher_DbixCoreCgi, Publisher_DbixCoreCdef}
 	case Dataset_XhkgOmdc:
-		return []Publisher{Publisher_XhkgOmdcXhkg}
+		return []Publisher{Publisher_XhkgOmdcXhkg, Publisher_XhkgOmdcXoff}
 	case Dataset_XhkfOmdd:
-		return []Publisher{Publisher_XhkfOmddXhkf}
+		return []Publisher{Publisher_XhkfOmddXhkf, Publisher_XhkfOmddXoff}
 	default:
 		return nil
 	}
@@ -1345,9 +1345,13 @@ const (
 	Publisher_XhkgOmdcXhkg Publisher = 154
 	// HKEX - Hong Kong Futures Exchange (Unreleased)
 	Publisher_XhkfOmddXhkf Publisher = 155
+	// HKEX - Hong Kong Securities Exchange - Off-Market Trades (Unreleased)
+	Publisher_XhkgOmdcXoff Publisher = 156
+	// HKEX - Hong Kong Futures Exchange - Off-Market Trades (Unreleased)
+	Publisher_XhkfOmddXoff Publisher = 157
 )
 
-const PUBLISHER_COUNT = 155
+const PUBLISHER_COUNT = 157
 
 // Returns the string representation of the Publisher, or empty string if unknown.
 func (p Publisher) String() string {
@@ -1662,6 +1666,10 @@ func (p Publisher) String() string {
 		return "XHKG.OMDC.XHKG"
 	case Publisher_XhkfOmddXhkf:
 		return "XHKF.OMDD.XHKF"
+	case Publisher_XhkgOmdcXoff:
+		return "XHKG.OMDC.XOFF"
+	case Publisher_XhkfOmddXoff:
+		return "XHKF.OMDD.XOFF"
 	default:
 		return ""
 	}
@@ -1980,6 +1988,10 @@ func (p Publisher) Venue() Venue {
 		return Venue_Xhkg
 	case Publisher_XhkfOmddXhkf:
 		return Venue_Xhkf
+	case Publisher_XhkgOmdcXoff:
+		return Venue_Xoff
+	case Publisher_XhkfOmddXoff:
+		return Venue_Xoff
 	default:
 		return 0
 	}
@@ -2093,6 +2105,10 @@ func (p Publisher) Dataset() Dataset {
 	case Publisher_XhkgOmdcXhkg:
 		return Dataset_XhkgOmdc
 	case Publisher_XhkfOmddXhkf:
+		return Dataset_XhkfOmdd
+	case Publisher_XhkgOmdcXoff:
+		return Dataset_XhkgOmdc
+	case Publisher_XhkfOmddXoff:
 		return Dataset_XhkfOmdd
 	default:
 		return 0
@@ -2529,12 +2545,18 @@ func PublisherFromDatasetVenue(dataset Dataset, venue Venue) (Publisher, error) 
 			return Publisher_DbixCoreCdef, nil
 		}
 	case Dataset_XhkgOmdc:
-		if venue == Venue_Xhkg {
+		switch venue {
+		case Venue_Xhkg:
 			return Publisher_XhkgOmdcXhkg, nil
+		case Venue_Xoff:
+			return Publisher_XhkgOmdcXoff, nil
 		}
 	case Dataset_XhkfOmdd:
-		if venue == Venue_Xhkf {
+		switch venue {
+		case Venue_Xhkf:
 			return Publisher_XhkfOmddXhkf, nil
+		case Venue_Xoff:
+			return Publisher_XhkfOmddXoff, nil
 		}
 	}
 	return 0, fmt.Errorf("no publisher for dataset %s and venue %s", dataset.String(), venue.String())
@@ -2855,6 +2877,10 @@ func PublisherFromString(str string) (Publisher, error) {
 		return Publisher_XhkgOmdcXhkg, nil
 	case "XHKF.OMDD.XHKF":
 		return Publisher_XhkfOmddXhkf, nil
+	case "XHKG.OMDC.XOFF":
+		return Publisher_XhkgOmdcXoff, nil
+	case "XHKF.OMDD.XOFF":
+		return Publisher_XhkfOmddXoff, nil
 	default:
 		return 0, fmt.Errorf("unknown publisher: '%s'", str)
 	}
