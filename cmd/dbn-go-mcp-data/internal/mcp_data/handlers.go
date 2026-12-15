@@ -258,6 +258,12 @@ func (s *Server) fetchRangeHandler(ctx context.Context, request mcp.CallToolRequ
 		return s.cachedFetchRangeResult(parquetPath, viewName, p, symbolsStr, want, force)
 	}
 	resultText, err := s.sharedFetch(key, force, lookup, func() (string, error) {
+		// The operator's rules bound what is downloaded. They are checked
+		// here, after the cache lookup, so that what the cache holds is still
+		// served, and before anything is asked of Databento.
+		if err := s.rules.check(p.Dataset, p.SchemaStr); err != nil {
+			return "", err
+		}
 		metaParams := p.MetadataQueryParams()
 		cost, err := dbn_hist.GetCost(s.GetApiKey(), metaParams)
 		if err != nil {

@@ -21,6 +21,11 @@ type ServerConfig struct {
 	MaxQueryBytes int64
 	CacheDir      string // Directory for cached data files
 	ReadOnly      bool   // When true, fetch_range is disabled (no billing possible)
+	// Rules for what fetch_range may download, each DATASET/SCHEMA with * as
+	// a wildcard. A request matching a Deny rule is refused, as is one that
+	// matches no Allow rule when there are any.
+	Allow []string
+	Deny  []string
 }
 
 // Server holds state for MCP data tool handlers.
@@ -28,6 +33,7 @@ type ServerConfig struct {
 type Server struct {
 	*mcp_meta.Server
 	budget   fetchBudget // Cost and size limits for fetch_range
+	rules    fetchRules  // What fetch_range may download
 	readOnly bool        // When true, fetch_range is not registered
 
 	cacheDir string        // Directory for cached data files
@@ -46,8 +52,19 @@ type Server struct {
 	queryWait time.Duration // How long to wait for the gate before reporting busy (0 = defaultQueryWait)
 }
 
-// NewServer creates a new Server with the given API key, and logger.
-func NewServer(config ServerConfig, logger *slog.Logger) *Server {
+// NewServer creates a new Server with the given configuration and logger. It
+// returns an error for an Allow or Deny rule that could never apply.
+func NewServer(config ServerConfig, logger *slog.Logger) (*Server, error) {
+	rules, err := newFetchRules(config.Allow, config.Deny)
+	if err != nil {
+		return nil, err
+	}
+	for _, dataset := range rules.unknownDatasets() {
+		logger.Warn("a fetch_range rule names a dataset this build does not know; the rule applies, but check the name", "dataset", dataset)
+	}
+	if !rules.empty() {
+		logger.Info("fetch_range rules", "allow", joinRules(rules.allow), "deny", joinRules(rules.deny))
+	}
 	return &Server{
 		Server: mcp_meta.NewServer(config.ApiKey, logger),
 		budget: fetchBudget{
@@ -55,9 +72,10 @@ func NewServer(config ServerConfig, logger *slog.Logger) *Server {
 			maxSessionCost: config.MaxSessionCost,
 			maxQueryBytes:  config.MaxQueryBytes,
 		},
+		rules:    rules,
 		readOnly: config.ReadOnly,
 		cacheDir: config.CacheDir,
-	}
+	}, nil
 }
 
 func (s *Server) GetMaxCost() float64 {

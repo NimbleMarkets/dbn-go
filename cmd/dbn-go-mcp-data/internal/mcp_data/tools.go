@@ -89,11 +89,22 @@ func (s *Server) RegisterDataTools(mcpServer *mcp_server.MCPServer) {
 	)
 }
 
+// fetchRangeDescription is what a model is told of fetch_range. It includes
+// the operator's rules, so that a model need not find them out by being
+// refused.
+func (s *Server) fetchRangeDescription() string {
+	description := "Fetches market data from Databento and caches it locally as Parquet. Returns metadata about the cached file (path, record count, size, view name). Use query_cache to query the data with SQL. CAUTION: This incurs Databento billing. Call get_cost first to check the cost. Every schema is supported; the full-depth schemas, mbo and mbp-10, are by far the largest and most costly."
+	if rules := s.rules.describe(); rules != "" {
+		description += " " + rules
+	}
+	return description
+}
+
 // registerFetchRange adds the fetch_range tool to the MCP server.
 func (s *Server) registerFetchRange(mcpServer *mcp_server.MCPServer) {
 	mcpServer.AddTool(
 		mcp.NewTool("fetch_range",
-			mcp.WithDescription("Fetches market data from Databento and caches it locally as Parquet. Returns metadata about the cached file (path, record count, size, view name). Use query_cache to query the data with SQL. CAUTION: This incurs Databento billing. Call get_cost first to check the cost. Supported schemas: ohlcv-1s/1m/1h/1d, trades, mbp-1, mbp-10, tbbo, cmbp-1, bbo-1s/1m, imbalance, statistics, status."),
+			mcp.WithDescription(s.fetchRangeDescription()),
 			mcp.WithDestructiveHintAnnotation(false),
 			mcp.WithIdempotentHintAnnotation(true),
 			mcp.WithString("dataset",

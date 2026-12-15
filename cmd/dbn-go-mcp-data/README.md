@@ -2,7 +2,7 @@
 
 `dbn-go-mcp-data` is a full-featured [Model Context Protocol (MCP)](https://modelcontextprotocol.io) server for [Databento](https://databento.com) services. It includes all the metadata discovery tools from [`dbn-go-mcp-meta`](../dbn-go-mcp-meta/), plus data download (`fetch_range`) and a local DuckDB-backed Parquet cache for efficient re-queries.
 
-**CAUTION:** The `fetch_range` tool incurs Databento billing! All other tools are free.
+**CAUTION:** The `fetch_range` tool incurs Databento billing! All other tools are free. [Spending limits](#spending-limits) bound what it may cost, and [`--allow` and `--deny`](#allowing-and-denying-datasets-and-schemas) bound which datasets and schemas it may download at all.
 
 It requires your [Databento API Key](https://databento.com/portal/keys). Since this program is typically executed by a host program (like Claude Desktop), the preferred method is to store the API key in a file and use `--key-file` or the `DATABENTO_API_KEY_FILE` environment variable. It supports both `STDIO` and `SSE` MCP transports.
 
@@ -20,6 +20,8 @@ usage: dbn-go-mcp-data -k <api_key> [opts]
       --max-query-bytes int      Max billable (uncompressed) size, in bytes, for a query (<=0 is unlimited) (default 1073741824)
       --cache-dir string  Directory for cached data files (default "~/.dbn-go/cache/")
       --read-only         Disable fetch_range tool (no billing possible)
+      --allow strings     Let fetch_range download only this DATASET/SCHEMA, e.g. 'GLBX.MDP3/ohlcv-*' ('*' is a wildcard; repeatable; default everything)
+      --deny strings      Keep fetch_range from downloading this DATASET/SCHEMA, e.g. '*/mbo' ('*' is a wildcard; repeatable; wins over --allow)
   -p, --hostport string   host:port to listen to SSE connections (default "127.0.0.1:8889")
       --sse               Use SSE Transport (default is STDIO transport)
       --sse-allow-origin strings   Browser origin allowed to use the SSE transport, e.g. http://localhost:6274 (repeatable; default none)
@@ -51,7 +53,7 @@ These are identical to those in `dbn-go-mcp-meta`:
 |------|--------|-------------|
 | `fetch_range` | `dataset`, `schema`, `symbols`, `start`, `end`, `stype_in`?, `stype_out`?, `force`? | Fetches market data and caches as Parquet. Returns metadata (view name, record count, size). **Incurs billing.** |
 
-`fetch_range` supports every schema: `mbo`, `mbp-1`, `mbp-10`, `tbbo`, `trades`, `ohlcv-1s`, `ohlcv-1m`, `ohlcv-1h`, `ohlcv-1d`, `ohlcv-eod`, `definition`, `statistics`, `status`, `imbalance`, `cmbp-1`, `cbbo-1s`, `cbbo-1m`, `tcbbo`, `bbo-1s` and `bbo-1m`. The full-depth schemas, `mbo` and `mbp-10`, are by far the largest and most costly to download; the spending limits below apply to them as to any other.
+`fetch_range` supports every schema: `mbo`, `mbp-1`, `mbp-10`, `tbbo`, `trades`, `ohlcv-1s`, `ohlcv-1m`, `ohlcv-1h`, `ohlcv-1d`, `ohlcv-eod`, `definition`, `statistics`, `status`, `imbalance`, `cmbp-1`, `cbbo-1s`, `cbbo-1m`, `tcbbo`, `bbo-1s` and `bbo-1m`. The full-depth schemas, `mbo` and `mbp-10`, are by far the largest and most costly to download; the spending limits below apply to them as to any other, and `--deny '*/mbo'` keeps one from being downloaded at all (see [Allowing and Denying Datasets and Schemas](#allowing-and-denying-datasets-and-schemas)).
 
 ### Cache Tools (no billing)
 
@@ -83,7 +85,7 @@ Results are capped at 100,000 rows (default 10,000, adjustable with `max_rows`) 
 
 ## Read-Only Mode
 
-Use `--read-only` to disable the `fetch_range` tool entirely. In this mode, the server only exposes metadata discovery tools and cache tools — no new data can be fetched and no Databento billing can be incurred. This is useful for environments where you want to query previously cached data without risk of accidental charges.
+Use `--read-only` to disable the `fetch_range` tool entirely. In this mode, the server only exposes metadata discovery tools and cache tools — no new data can be fetched and no Databento billing can be incurred. This is useful for environments where you want to query previously cached data without risk of accidental charges. To keep `fetch_range` but narrow what it may download, use [`--allow` and `--deny`](#allowing-and-denying-datasets-and-schemas) instead.
 
 ```bash
 dbn-go-mcp-data --read-only --key-file /path/to/databento_api_key.txt
@@ -165,6 +167,29 @@ The token can also be set with the `DBN_GO_MCP_SSE_TOKEN` environment variable. 
 - `--max-query-bytes` (default 1 GiB): the billable (uncompressed) size of one query. This also bounds queries that cost nothing on a flat-rate plan.
 
 A query's estimated cost counts against the session total once it is admitted, even if the download then fails. Set a limit to `0` to disable it.
+
+### Allowing and Denying Datasets and Schemas
+
+`--allow` and `--deny` say which datasets and schemas `fetch_range` may download. Each takes a rule of the form `DATASET/SCHEMA`, where `*` on either side stands for any run of characters, and each may be given more than once:
+
+```sh
+# Never download full-depth data
+dbn-go-mcp-data --deny '*/mbo' --deny '*/mbp-10'
+
+# Only CME bars and Nasdaq trades
+dbn-go-mcp-data --allow 'GLBX.MDP3/ohlcv-*' --allow 'XNAS.ITCH/trades'
+
+# Everything from CME but its order book
+dbn-go-mcp-data --allow 'GLBX.MDP3/*' --deny '*/mbo'
+```
+
+A request that matches a `--deny` rule is refused. When there are `--allow` rules, a request that matches none of them is refused too, and a `--deny` rule wins over an `--allow` rule. With neither flag, everything is allowed, within the spending limits.
+
+A refused request asks nothing of Databento, and the model is told which rule refused it and to tell the user rather than retry. The rules are also in the description of `fetch_range`, so a model can see them before it asks.
+
+The rules bound what is downloaded, which is what is billed. They do not hide data: a request for data that is already in the cache is answered from the cache, and `query_cache` reads all of it.
+
+The server does not start with a rule that could never apply, such as one whose schema is mistyped (`*/mbp1`), since a deny rule like that would deny nothing. A rule naming a dataset this version does not know is accepted, because Databento adds datasets, and is logged as a warning in case it is a slip.
 
 ## See Also
 

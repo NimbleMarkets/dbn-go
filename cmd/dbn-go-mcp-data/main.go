@@ -53,7 +53,7 @@ Additional discovery tools: list_publishers (venue/source info), list_unit_price
 
 Cache tools: list_cache (see cached data and view names), describe_cache (column names and types of each view), query_cache (SQL queries against cached data), clear_cache (remove cached data).
 
-The server enforces a per-query budget, a per-query size limit, and a total budget for the session on fetch_range; when a limit is hit, tell the user rather than retrying. For large queries, prefer compact schemas like ohlcv-1d or ohlcv-1h.`
+The server enforces a per-query budget, a per-query size limit, and a total budget for the session on fetch_range, and its operator may allow or deny datasets and schemas; when a limit is hit or a request is not allowed, tell the user rather than retrying. For large queries, prefer compact schemas like ohlcv-1d or ohlcv-1h.`
 )
 
 type Config struct {
@@ -71,10 +71,7 @@ type Config struct {
 
 	Verbose bool // Verbose logging
 
-	mcp_data.ServerConfig // MCP data config (MaxCost, MaxSessionCost, MaxQueryBytes, CacheDir, ReadOnly)
-
-	// TODO:
-	//   allow/deny lists for schema/dataset
+	mcp_data.ServerConfig // MCP data config (MaxCost, MaxSessionCost, MaxQueryBytes, CacheDir, ReadOnly, Allow, Deny)
 }
 
 // Global configuration state
@@ -99,6 +96,8 @@ func main() {
 	pflag.Int64Var(&config.MaxQueryBytes, "max-query-bytes", defaultMaxQueryBytes, "Max billable (uncompressed) size, in bytes, for a query (<=0 is unlimited)")
 	pflag.StringVar(&config.CacheDir, "cache-dir", defaultCacheDir, "Directory for cached data files")
 	pflag.BoolVar(&config.ReadOnly, "read-only", false, "Disable fetch_range tool (no billing possible)")
+	pflag.StringSliceVar(&config.Allow, "allow", nil, "Let fetch_range download only this DATASET/SCHEMA, e.g. 'GLBX.MDP3/ohlcv-*' ('*' is a wildcard; repeatable; default everything)")
+	pflag.StringSliceVar(&config.Deny, "deny", nil, "Keep fetch_range from downloading this DATASET/SCHEMA, e.g. '*/mbo' ('*' is a wildcard; repeatable; wins over --allow)")
 	pflag.StringSliceVar(&config.SSEAllowedOrigins, "sse-allow-origin", nil, "Browser origin allowed to use the SSE transport, e.g. http://localhost:6274 (repeatable; default none)")
 	pflag.StringVar(&config.SSETokenFile, "sse-token-file", "", "File holding a bearer token SSE clients must present (or set 'DBN_GO_MCP_SSE_TOKEN' envvar)")
 	pflag.BoolVarP(&config.UseSSE, "sse", "", false, "Use SSE Transport (default is STDIO transport)")
@@ -137,6 +136,12 @@ func main() {
 		} else {
 			config.ApiKey = os.Getenv("DATABENTO_API_KEY")
 		}
+	}
+
+	// A rule that could never apply must not let the server start as if it did.
+	if err := mcp_data.CheckFetchRules(config.Allow, config.Deny); err != nil {
+		fmt.Fprintf(os.Stderr, "%s\n", err.Error())
+		os.Exit(1)
 	}
 
 	if config.SSEHostPort == "" {
@@ -205,14 +210,19 @@ func run() error {
 		mcp_server.WithInstructions(serverInstructions),
 	)
 
-	srv := mcp_data.NewServer(mcp_data.ServerConfig{
+	srv, err := mcp_data.NewServer(mcp_data.ServerConfig{
 		ApiKey:         config.ApiKey,
 		MaxCost:        config.MaxCost,
 		MaxSessionCost: config.MaxSessionCost,
 		MaxQueryBytes:  config.MaxQueryBytes,
 		CacheDir:       config.CacheDir,
 		ReadOnly:       config.ReadOnly,
+		Allow:          config.Allow,
+		Deny:           config.Deny,
 	}, logger)
+	if err != nil {
+		return err
+	}
 
 	if err := srv.InitCache(); err != nil {
 		return fmt.Errorf("failed to initialize cache: %w", err)

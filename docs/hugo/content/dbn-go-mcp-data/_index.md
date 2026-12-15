@@ -10,7 +10,7 @@ bookCollapseSection: true
 
 It requires your [Databento API Key](https://databento.com/portal/keys). Since this program is typically executed by a host program (like Claude Desktop), the preferred method is to store the API key in a file and use `--key-file` or the `DATABENTO_API_KEY_FILE` environment variable.
 
-**CAUTION:** The `fetch_range` tool incurs Databento billing! All other tools are free.
+**CAUTION:** The `fetch_range` tool incurs Databento billing! All other tools are free. [Spending limits](#spending-limits) bound what it may cost, and [`--allow` and `--deny`](#allowing-and-denying-datasets-and-schemas) bound which datasets and schemas it may download at all.
 
 Data fetched via `fetch_range` is cached locally as Parquet and queryable via DuckDB using `query_cache`.
 
@@ -38,6 +38,8 @@ The MCP server supports two transport modes:
       --max-query-bytes int      Max billable (uncompressed) size, in bytes, for a query (<=0 is unlimited) (default 1073741824)
       --cache-dir string    Directory for cached data files (default "~/.dbn-go/cache/")
       --read-only           Disable fetch_range tool (no billing possible)
+      --allow strings       Let fetch_range download only this DATASET/SCHEMA, e.g. 'GLBX.MDP3/ohlcv-*' ('*' is a wildcard; repeatable; default everything)
+      --deny strings        Keep fetch_range from downloading this DATASET/SCHEMA, e.g. '*/mbo' ('*' is a wildcard; repeatable; wins over --allow)
   -p, --hostport string     host:port to listen to SSE connections (default "127.0.0.1:8889")
       --sse                 Use SSE Transport (default is STDIO transport)
       --sse-allow-origin strings   Browser origin allowed to use the SSE transport, e.g. http://localhost:6274 (repeatable; default none)
@@ -169,11 +171,11 @@ Returns the estimated cost in USD, billable data size in bytes, and record count
 
 #### fetch_range
 
-Fetches market data from Databento and caches it locally as Parquet. Returns metadata about the cached file (view name, record count, size). Use `query_cache` to query the data with SQL. **This incurs Databento billing.** The server checks each query against its [spending limits](#spending-limits) before downloading anything. For large queries, prefer compact schemas like `ohlcv-1d` or `ohlcv-1h`.
+Fetches market data from Databento and caches it locally as Parquet. Returns metadata about the cached file (view name, record count, size). Use `query_cache` to query the data with SQL. **This incurs Databento billing.** The server checks each query against its [`--allow` and `--deny` rules](#allowing-and-denying-datasets-and-schemas) and its [spending limits](#spending-limits) before downloading anything. For large queries, prefer compact schemas like `ohlcv-1d` or `ohlcv-1h`.
 
 A query that is already cached is answered from the cache and is not billed. Pass `force` to fetch it again.
 
-Every schema is supported: `mbo`, `mbp-1`, `mbp-10`, `tbbo`, `trades`, `ohlcv-1s`, `ohlcv-1m`, `ohlcv-1h`, `ohlcv-1d`, `ohlcv-eod`, `definition`, `statistics`, `status`, `imbalance`, `cmbp-1`, `cbbo-1s`, `cbbo-1m`, `tcbbo`, `bbo-1s` and `bbo-1m`. The full-depth schemas, `mbo` and `mbp-10`, are by far the largest and most costly to download; the spending limits apply to them as to any other.
+Every schema is supported: `mbo`, `mbp-1`, `mbp-10`, `tbbo`, `trades`, `ohlcv-1s`, `ohlcv-1m`, `ohlcv-1h`, `ohlcv-1d`, `ohlcv-eod`, `definition`, `statistics`, `status`, `imbalance`, `cmbp-1`, `cbbo-1s`, `cbbo-1m`, `tcbbo`, `bbo-1s` and `bbo-1m`. The full-depth schemas, `mbo` and `mbp-10`, are by far the largest and most costly to download; the spending limits apply to them as to any other, and `--deny '*/mbo'` keeps one from being downloaded at all (see [Allowing and Denying Datasets and Schemas](#allowing-and-denying-datasets-and-schemas)).
 
 **Parameters:**
 | Name | Type | Required | Description |
@@ -279,7 +281,30 @@ The recommended workflow for an LLM is:
 
 A query's estimated cost counts against the session total once it is admitted, even if the download then fails. Set a limit to `0` to disable it.
 
-Use `--read-only` to disable `fetch_range` entirely. The server then exposes only the discovery and cache tools, so no Databento billing can be incurred.
+Use `--read-only` to disable `fetch_range` entirely. The server then exposes only the discovery and cache tools, so no Databento billing can be incurred. To keep `fetch_range` but narrow what it may download, use `--allow` and `--deny`, described next.
+
+## Allowing and Denying Datasets and Schemas
+
+`--allow` and `--deny` say which datasets and schemas `fetch_range` may download. Each takes a rule of the form `DATASET/SCHEMA`, where `*` on either side stands for any run of characters, and each may be given more than once:
+
+```sh
+# Never download full-depth data
+dbn-go-mcp-data --deny '*/mbo' --deny '*/mbp-10'
+
+# Only CME bars and Nasdaq trades
+dbn-go-mcp-data --allow 'GLBX.MDP3/ohlcv-*' --allow 'XNAS.ITCH/trades'
+
+# Everything from CME but its order book
+dbn-go-mcp-data --allow 'GLBX.MDP3/*' --deny '*/mbo'
+```
+
+A request that matches a `--deny` rule is refused. When there are `--allow` rules, a request that matches none of them is refused too, and a `--deny` rule wins over an `--allow` rule. With neither flag, everything is allowed, within the spending limits.
+
+A refused request asks nothing of Databento, and the model is told which rule refused it and to tell the user rather than retry. The rules are also in the description of `fetch_range`, so a model can see them before it asks.
+
+The rules bound what is downloaded, which is what is billed. They do not hide data: a request for data that is already in the cache is answered from the cache, and `query_cache` reads all of it.
+
+The server does not start with a rule that could never apply, such as one whose schema is mistyped (`*/mbp1`), since a deny rule like that would deny nothing. A rule naming a dataset this version does not know is accepted, because Databento adds datasets, and is logged as a warning in case it is a slip.
 
 ## How Caching Works
 

@@ -163,7 +163,7 @@ Two servers bridge LLMs and Databento's Historical API via the Model Context Pro
 - **Transports**: STDIO (default) and SSE. The SSE handler, with its origin checks and bearer token, is in `internal/mcp_meta/sse.go` and serves both servers
 - **Error convention**: Tool handlers return errors as `mcp.NewToolResultError()` (not Go errors), so the LLM can see and reason about failures
 - **Shared validation**: `mcp_meta.ParseCommonParams()` extracts/validates dataset, schema, symbol, start, end from tool requests; `CommonParams.MetadataQueryParams()` builds the hist API query struct
-- **Spending limits**: before it downloads anything, `fetch_range` checks the estimated cost against `--max-cost` (one query) and `--max-session-cost` (the session), and the size against `--max-query-bytes` (`budget.go`). With `--read-only`, `fetch_range` is not registered at all
+- **Spending limits**: before it downloads anything, `fetch_range` checks the estimated cost against `--max-cost` (one query) and `--max-session-cost` (the session), and the size against `--max-query-bytes` (`budget.go`). `--allow` and `--deny` rules (`DATASET/SCHEMA`, `*` a wildcard; `access.go`) say what it may download at all. With `--read-only`, `fetch_range` is not registered at all
 
 ### MCP Tools
 
