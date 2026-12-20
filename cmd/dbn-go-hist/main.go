@@ -31,7 +31,8 @@ import (
 const defaultMaxActiveDownloads = 4
 
 var (
-	databentoApiKey string
+	databentoApiKey     string
+	databentoApiKeyFile string
 
 	dataset   string
 	schemaStr string
@@ -142,15 +143,38 @@ func loadSymbolFile(filename string) ([]string, error) {
 
 ///////////////////////////////////////////////////////////////////////////////
 
-func requireDatabentoApiKey() string {
-	if databentoApiKey == "" {
-		databentoApiKey = os.Getenv("DATABENTO_API_KEY")
-		if databentoApiKey == "" {
-			fmt.Fprint(os.Stderr, "DATABENTO_API_KEY not set.  Use --key or DATABENTO_API_KEY envvar.\n")
-			os.Exit(1)
-		}
+// resolveApiKey picks the Databento API key, as the MCP servers do: --key,
+// then --key-file, then the file named by DATABENTO_API_KEY_FILE, then
+// DATABENTO_API_KEY. A key read from a file is trimmed of surrounding space.
+func resolveApiKey(key string, keyFile string, getenv func(string) string) (string, error) {
+	if key != "" {
+		return key, nil
 	}
-	return databentoApiKey
+	if keyFile == "" {
+		keyFile = getenv("DATABENTO_API_KEY_FILE")
+	}
+	if keyFile != "" {
+		data, err := os.ReadFile(keyFile)
+		if err != nil {
+			return "", fmt.Errorf("failed to read key file: %w", err)
+		}
+		key = strings.TrimSpace(string(data))
+		if key == "" {
+			return "", fmt.Errorf("key file %s is empty", keyFile)
+		}
+		return key, nil
+	}
+	if key = getenv("DATABENTO_API_KEY"); key == "" {
+		return "", fmt.Errorf("no Databento API key, use --key or --key-file or set the DATABENTO_API_KEY or DATABENTO_API_KEY_FILE envvar")
+	}
+	return key, nil
+}
+
+func requireDatabentoApiKey() string {
+	key, err := resolveApiKey(databentoApiKey, databentoApiKeyFile, os.Getenv)
+	requireNoError(err)
+	databentoApiKey = key
+	return key
 }
 
 func requireDateRange() dbn_hist.DateRange {
@@ -222,6 +246,7 @@ func addCommands() {
 	cobra.OnInitialize()
 
 	rootCmd.PersistentFlags().StringVarP(&databentoApiKey, "key", "k", "", "Databento API key (or use DATABENTO_API_KEY envvar)")
+	rootCmd.PersistentFlags().StringVar(&databentoApiKeyFile, "key-file", "", "File to read Databento API key from (or use DATABENTO_API_KEY_FILE envvar)")
 
 	rootCmd.AddCommand(listDatasetsCmd)
 	listDatasetsCmd.Flags().StringVarP(&startTimeArg, "start", "t", "", "Start time in ISO 8601 format")

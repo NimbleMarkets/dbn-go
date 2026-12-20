@@ -204,7 +204,7 @@ writing to 'tests/split/GLBX.MDP3/ESH1/2020/12/28/ESH1.20201228.ohlcv-1s.dbn.zst
 
 ## `dbn-go-hist`
 
-`dbn-go-hist` is a command-line tool to interact with the Databento Historical API.  You can see an example of exercising it in [this script file](../tests/exercise_dbn-go-hist.sh).  It requires your [Databento API Key](https://databento.com/portal/keys) to be set with `--key` or preferably via the `DATABENTO_API_KEY` environment variable.
+`dbn-go-hist` is a command-line tool to interact with the Databento Historical API.  You can see an example of exercising it in [this script file](../tests/exercise_dbn-go-hist.sh).  It requires your [Databento API Key](https://databento.com/portal/keys). Give it with `--key`, or name a file that holds it with `--key-file`, which keeps the key out of your shell history. The `DATABENTO_API_KEY` and `DATABENTO_API_KEY_FILE` environment variables do the same. When more than one is set, `--key` wins, then `--key-file`, then `DATABENTO_API_KEY_FILE`, then `DATABENTO_API_KEY`.
 
 *CAUTION: This program may incur billing!*
 
@@ -236,9 +236,10 @@ Available Commands:
   version           Prints version, revision, and build information
 
 Flags:
-  -h, --help         help for dbn-go-hist
-  -k, --key string   Databento API key (or use DATABENTO_API_KEY envvar)
-  -v, --version      version for dbn-go-hist
+  -h, --help              help for dbn-go-hist
+  -k, --key string        Databento API key (or use DATABENTO_API_KEY envvar)
+      --key-file string   File to read Databento API key from (or use DATABENTO_API_KEY_FILE envvar)
+  -v, --version           version for dbn-go-hist
 
 Use "dbn-go-hist [command] --help" for more information about a command.
 ```

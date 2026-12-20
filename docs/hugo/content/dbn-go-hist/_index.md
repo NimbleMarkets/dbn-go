@@ -8,7 +8,7 @@ bookCollapseSection: true
 
 `dbn-go-hist` is a command-line tool for the [Databento Historical API](https://databento.com/docs/api-reference-historical).
 
-It requires your [Databento API Key](https://databento.com/portal/keys) to be set with `--key` or via the `DATABENTO_API_KEY` environment variable.
+It requires your [Databento API Key](https://databento.com/portal/keys). Give it with `--key`, or name a file that holds it with `--key-file`, which keeps the key out of your shell history. The `DATABENTO_API_KEY` and `DATABENTO_API_KEY_FILE` environment variables do the same. When more than one is set, `--key` wins, then `--key-file`, then `DATABENTO_API_KEY_FILE`, then `DATABENTO_API_KEY`.
 
 **CAUTION:** This program may incur billing!
 
