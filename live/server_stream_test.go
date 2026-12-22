@@ -373,6 +373,22 @@ var _ = Describe("Server streaming", func() {
 		Expect(dbn.TrimNullBytes(hb.Message[:])).To(Equal("Heartbeat"))
 	})
 
+	// The caller of wait takes a plain return to mean that the record it is
+	// waiting for is due, and sends it.
+	It("does not take a closing server for a record that is due", func() {
+		srv, err := NewServer(ServerConfig{Files: []string{testStreamMbp1File}, Rate: 1})
+		Expect(err).ToNot(HaveOccurred())
+		s := newSession(srv, newStalledConn())
+		s.auth = &AuthenticationRequestMsg{}
+		s.heartbeat = time.Hour
+		Expect(s.initWriter(testServerDataset, syntheticT0, time.Now())).To(Succeed())
+		s.readerDone = make(chan struct{}) // the client is still there
+
+		Expect(srv.Close()).To(Succeed())
+		_, err = s.wait(time.Now().Add(time.Hour))
+		Expect(err).To(MatchError(errClientGone))
+	})
+
 	It("Close returns after a client disconnects mid-stream", func() {
 		srv, err := NewServer(ServerConfig{Files: []string{testStreamMbp1File, testStreamTradesFile}, Rate: 1})
 		Expect(err).ToNot(HaveOccurred())

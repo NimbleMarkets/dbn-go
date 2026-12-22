@@ -24,7 +24,8 @@ const sessionWriteBufferSize = 64 * 1024
 // ServerConfig.Now reports (such as a test clock being advanced) is noticed promptly.
 const maxWaitSlice = 50 * time.Millisecond
 
-// errClientGone reports that the client's side of the connection has ended.
+// errClientGone reports that the client's side of the connection has ended, or
+// that the server is closing it.
 var errClientGone = errors.New("client disconnected")
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -857,7 +858,8 @@ func (s *session) endOfData() (done bool, err error) {
 
 // wait blocks until the wall-clock time due (indefinitely if zero), flushing
 // first and sending heartbeats while idle. It returns early with woke=true
-// after handling a control message, so the caller can re-evaluate.
+// after handling a control message, so the caller can re-evaluate, and with
+// errClientGone when the client disconnects or the server closes.
 // When due has already passed it only polls for a control message or a
 // disconnect, so they are noticed between records at any rate.
 func (s *session) wait(due time.Time) (woke bool, err error) {
@@ -908,7 +910,7 @@ func (s *session) wait(due time.Time) (woke bool, err error) {
 			return false, errClientGone
 		case <-s.srv.closedCh:
 			timer.Stop()
-			return false, nil
+			return false, errClientGone
 		case <-timer.C:
 		}
 	}
