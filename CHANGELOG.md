@@ -2,88 +2,104 @@
 
 ## v0.13.0 (2026-12-22)
 
-This release is about playing recorded market data back: to Live clients, to a program that draws it, and in a browser. It also adds a command that charts DBN files, and reads the version 1 instrument definitions that Databento still sends for most datasets. Parquet files change layout to match Databento's own; see the upgrade notes. Thanks to Marcus Felker (@mfelker), whose work is behind the live server.
+This release is about recorded market data: replaying it to Live clients, playing it back inside your own program, and charting it. Thanks to Marcus Felker (@mfelker) who helped with the live server and more.
 
-### Highlights
+### What's new
 
- * **A local Live gateway.** `dbn-go-live-server` replays DBN files, or fans out a live DBN stream, over Databento's Live protocol, so a Live client can be tested without the real gateway. The servers are also in the new `live/server` package, as `Server` and `StreamServer` (#11, #30, thanks @mfelker).
- * **Replay for programs that draw.** The new `replay` package plays recorded DBN back a bounded batch at a time, with seeking and looping. It starts no goroutine and reads no clock, so it behaves the same natively and in a browser.
- * **Price levels over time.** The new `levels` package gives the levels each publisher showed for an instrument, as of any time, from MBP-1 and MBP-10 records.
- * **DBN in the browser.** The reader builds as WebAssembly with Go or TinyGo, and reads zstd from memory. CI builds and tests the Go build.
- * **Charts of DBN files.** `dbn-go-chart` draws a DBN file, or a part of it, as an interactive chart in the terminal, as a PNG, or as a web page. It also runs [in the browser](https://nimblemarkets.github.io/dbn-go/chart/): drop a DBN file on the page to chart it, without uploading it.
- * **Version 1 instrument definitions.** Reading one used to be an error. Databento's documentation says most datasets are still served in version 1, so a definition file downloaded from one of them could not be read at all.
- * **Cut and merge streams.** `Trim` cuts a DBN stream to a time window, symbols and publishers without re-encoding it, and `TemporalMerger` merges streams in time order.
- * **Parquet files like Databento's.** `dbn-go-file parquet` and the cache of `dbn-go-mcp-data` now write the layout that Databento's Python client writes: its column order, its nulls, Zstandard compression, and the DBN metadata inside the file. This changes the output for the same input. Every schema now converts, order book events (`mbo`) and instrument definitions among them.
- * **Say what the MCP server may download.** `dbn-go-mcp-data --deny '*/mbo'` keeps a model from fetching order book data at all, and `--allow` limits it to the datasets and schemas you name.
- * **Downloads that stream.** `hist.GetRangeToWriter` and `dbn-go-hist get-range` write a response as it arrives, and `get-range` no longer empties its output file before the download has succeeded.
- * **Keep the key in a file.** `dbn-go-hist --key-file` reads the API key from a file, as the MCP servers could already, so it stays out of your shell history.
+ * **`dbn-go-live-server`** replays DBN files over Databento's Live protocol, so you can test a Live client without the real gateway.
+ * **`dbn-go-chart`** charts a DBN file in the terminal, as a PNG, or as a web page. It also runs [in your browser](https://nimblemarkets.github.io/dbn-go/chart/).
+ * **New Go packages:** `live/server`, `replay` for playing data back, and `levels` for prices over time. `Trim` and `TemporalMerger` cut and merge DBN streams.
+ * **DBN in WebAssembly.** The library reads DBN in a browser, zstd included.
+ * **Version 1 instrument definitions** can be read. Databento says it still serves most datasets in version 1.
+ * **Every schema converts to Parquet**, order book events and instrument definitions included.
+ * **`dbn-go-mcp-data --allow` and `--deny`** say what a model may download.
+
+### Before you upgrade
+
+ * Parquet files have a new layout, the one Databento's Python client writes. The column order, some nulls and the compression are different.
+ * `dbn-go-mcp-data` rebuilds its cache in that layout when it first starts. This downloads nothing and costs nothing.
+ * `fetch_range` can now download order book data (`mbo`). To prevent that, start the server with `--deny '*/mbo'`.
+ * When Databento can serve only part of a range, you now get that part and a warning. It used to be an error.
+ * `dbn-go-slurp-docs` is no longer included.
+
+<details>
+<summary><b>Full upgrade notes and all changes</b></summary>
 
 ### Upgrade notes
 
- * **Parquet layout.** `dbn-go-file parquet` writes a different file for the same DBN than v0.12.0 did. It is now the file that `to_parquet` in Databento's Python client (0.91 and later) writes with its defaults. Column names are unchanged, and so are the types that readers such as DuckDB and pandas report, apart from what is listed here. Check anything that reads these files by column position, tests `symbol` against an empty string, or cannot read Zstandard:
-   * Columns are in Databento's order. `ts_recv` is first (`ts_event` for OHLCV bars, which have no `ts_recv`) and `symbol` is last. That timestamp used to be last, after `symbol`. Statistics columns are reordered as well.
-   * `symbol` is null for a record whose instrument the file's metadata maps to no symbol. It was an empty string.
-   * A character field with no value, such as `side` in some records, is an empty string. It was a string holding a zero byte.
-   * A timestamp too large for a signed 64-bit integer is null. Only the undefined value was null; any other such value was written as a negative time.
-   * Statistics from a DBN version 1 or 2 file keep that version's 32-bit `quantity`, whose undefined value is 2147483647. They were written with version 3's 64-bit `quantity`.
-   * Only timestamps, prices and `symbol` can be null. Every column was declared optional, though the others never held a null.
-   * The file is compressed with Zstandard. It was Snappy.
-   * The file carries the DBN metadata as JSON under the key `databento:metadata`.
- * **Statistics without a quantity.** A statistic read from a DBN version 1 or 2 file that has no quantity now has `StatMsgV3_UNDEF_STAT_QUANTITY` (9223372036854775807) as its `Quantity`, where it had 2147483647. Code that tests an upgraded quantity against 2147483647 should test against the constant.
- * **MCP schemas.** `fetch_range` of `dbn-go-mcp-data` now downloads every schema. It used to refuse `mbo`, `definition`, `ohlcv-eod`, `tcbbo`, `cbbo-1s` and `cbbo-1m`, for want of a Parquet converter. The spending limits apply to them as to any schema. If you counted on the server never downloading order book data, start it with `--deny '*/mbo'`; see [Allowing and Denying Datasets and Schemas](cmd/dbn-go-mcp-data/README.md#allowing-and-denying-datasets-and-schemas).
- * **MCP cache.** The first time the new `dbn-go-mcp-data` starts, it rebuilds its cached Parquet files in the new layout from the DBN it kept beside them. Nothing is downloaded or billed. The views then list `ts_recv` first and `symbol` last, and a query that finds records with no symbol by `symbol = ''` needs `symbol IS NULL`. The cache writes every file with the columns of DBN version 3, so statistics `quantity` stays 64-bit there, and a missing quantity is 9223372036854775807 whatever version the file was downloaded in. Entries cached by v0.11.0 have no DBN to rebuild from and keep their old layout.
- * **`dbn-go-slurp-docs` is gone.** The releases, the Homebrew formula and the Docker images no longer include the tool that scraped Databento's documentation site. If you use it, keep the v0.12.0 binary or build it from that tag.
+ * **Parquet layout.** `dbn-go-file parquet` now writes the file that `to_parquet` in Databento's Python client (0.91 and later) writes with its defaults. Column names are the same. Check anything that reads these files by column position, tests `symbol` against an empty string, or cannot read Zstandard:
+   * `ts_recv` is the first column (`ts_event` for OHLCV bars) and `symbol` is the last. The timestamp used to come last. Statistics columns are reordered too.
+   * `symbol` is null when the file's metadata has no symbol for the instrument. It was an empty string.
+   * A character field with no value, such as `side`, is an empty string. It was a string holding a zero byte.
+   * A timestamp too large for a signed 64-bit integer is null. Only the undefined value was null; others came out negative.
+   * Statistics from DBN version 1 or 2 keep their 32-bit `quantity`, where 2147483647 means none.
+   * Only timestamps, prices and `symbol` are declared as nullable. Every column was.
+   * Compression is Zstandard instead of Snappy, and the DBN metadata is stored as JSON under `databento:metadata`.
+ * **Statistics without a quantity.** Read from a version 1 or 2 file, these now have `StatMsgV3_UNDEF_STAT_QUANTITY` as their `Quantity`, as in Databento's library. They had 2147483647, so test against the constant instead.
+ * **MCP downloads.** `fetch_range` used to refuse `mbo`, `definition`, `ohlcv-eod`, `tcbbo`, `cbbo-1s` and `cbbo-1m`. It now downloads them, within the same spending limits. See [Allowing and Denying Datasets and Schemas](cmd/dbn-go-mcp-data/README.md#allowing-and-denying-datasets-and-schemas).
+ * **MCP cache.** In the rebuilt cache, a query that looks for `symbol = ''` needs `symbol IS NULL`. Statistics keep a 64-bit `quantity` whatever version they came from, and 9223372036854775807 means none. Entries cached by v0.11.0 have no DBN to rebuild from and keep their old layout.
+ * **`dbn-go-slurp-docs`.** The tool that scraped Databento's documentation site is gone from the releases, the Homebrew formula and the Docker images. If you use it, keep the v0.12.0 binary or build it from that tag.
 
-### Details
+### Live server
 
- * Add `dbn-go-chart`, which charts a DBN file or a subset of it (by symbol, instrument, time range, and record limit) as an interactive terminal chart, a terminal or PNG image, an Apache ECharts page, or a flint chart document. It is a separate Go module (`cmd/dbn-go-chart`) because `flint-ntcharts` requires Go 1.26.8. When there is nothing to chart it says why. It is on the documentation site, and `tests/exercise_dbn-go-chart.sh` (part of `task ci`) runs the built command over every sample file.
- * Add a web page that charts a DBN file in the browser: `dbn-go-chart` built as WebAssembly (`cmd/dbn-go-chart/web`). A file is dropped on the page or opened from it, is read there and is not uploaded, and is drawn as `-f echarts` draws it. The page has two samples of made-up prices, its fields are the command's flags, and its symbol field lists the symbols in the file with how many records each has. `task chart-web` serves it, `task test-chart-web` drives it under Node, `task test-chart-web-browser` opens and drops files on it in headless Chrome, and the documentation site serves it at `/chart/`. The flint compiler on the page is [ntshim](https://github.com/NimbleTerminal/ntshim)'s.
- * Add `MakeCompressedReaderFrom`, which wraps any `io.Reader` and decompresses when the stream starts with a zstd magic number. It needs no file name or file system, and decompresses inside the caller's `Read` without starting goroutines, so DBN can be read from memory in a browser. It refuses a zstd stream that declares a window over 128 MB (`DefaultZstdMaxWindow`), which a decoder would otherwise allocate before reading anything; `WithZstdMaxWindow` changes the limit.
- * The root package, `hist`, and `live` are now built for `js/wasm` in CI, and the reader's tests run there under Node (`task cross-wasm`). A test holds that the root package imports no networking, HTTP, terminal, Arrow, or Parquet code.
- * Add `dbn-go-wasm-bench`, a development tool that measures DBN decoding in a browser and collects the results, and `task wasm-size`, which reports what reading DBN adds to a WebAssembly binary.
- * Reading DBN also works when built with TinyGo (`-gc=boehm`): the reader's tests pass there (`task test-tinygo`), and `task wasm-bench-tinygo` runs the browser benchmark with a TinyGo build.
- * Add the `replay` package (`dbn_replay`), which plays recorded DBN back for a program that draws frame by frame. It starts no goroutine and never reads the wall clock: the caller says what the data time is each frame. It runs the same natively and as WebAssembly. See the [README](README.md#replay).
-   * `Player` merges streams in time order and delivers the records that are due, a bounded number per call, and says how far behind it is. It can seek forward or back, and it can loop a window with timestamps carried forward so a display never stops. `Starts` on each record and batch goes up whenever the streams begin again, which is when a caller's own state has to be rebuilt.
-   * `Symbols` resolves instrument IDs per stream, from metadata and from symbol mappings inside the stream.
-   * `Source` reads a plain or zstd DBN stream from any `io.Reader` and hands out records in DBN version 3 layout whatever version the stream is.
- * Add the `levels` package (`dbn_levels`), which samples price levels over time from MBP-1 and MBP-10 records: the latest levels each publisher showed for each instrument, the levels as of a time (`At`), and the changes between two times (`NewChanges`). It shows nothing in the middle of an event (a record without `F_LAST`), and treats an undefined price or a zero size as an empty side rather than a price of zero. `Sampler.BestAcross` gives the best bid and offer across the publishers you name and reports a locked or crossed result; it is not the national best bid and offer, and its documentation says why. See the [README](README.md#price-levels).
- * Add fuzz targets for the temporal merger, the replay source, player and symbol resolver, and level sampling, and list every target in the README. `task fuzz-all` runs all fifteen.
- * `TemporalMerger` can order by event time, and can order an OHLCV bar by the end of its interval so that it does not arrive before the trades it summarizes: `NewTemporalMergerOrdered` and `MergeOrder`. The default order is unchanged. `PeekRecord` returns the next record without consuming it.
- * Add `Trim`, which cuts a DBN stream to a time window, a set of symbols and a set of publishers without re-encoding a record. The output keeps the source's DBN version, and its metadata (time range, symbols and symbol mappings) is rewritten to be true of what was kept. The same cut gives the same bytes however much more the source held.
- * Publishers are synced with DBN 0.77. This adds the HKEX off-market trade publishers `Publisher_XhkgOmdcXoff` (`XHKG.OMDC.XOFF`) and `Publisher_XhkfOmddXoff` (`XHKF.OMDD.XOFF`), both at the venue `XOFF`. `PUBLISHER_COUNT` is now 157. Venues and datasets are unchanged.
- * Parquet output follows the Parquet encoder of Databento's DBN library, version 0.77, as its Python client uses it: each record's columns and their order, their types, which can be null, Zstandard at level 3, and the DBN metadata as JSON under `databento:metadata`. The column lists are held to upstream's by a test. Two keys that the Python client also writes are left out: `ARROW:schema`, which repeats the schema for Arrow readers, and `pandas`, which makes the first column the index when pandas reads the file. See the upgrade notes for what changed, and [`cmd/README.md`](cmd/README.md#dbn-go-file-parquet) for the layout.
- * Every schema converts to Parquet. `mbo`, `definition`, `ohlcv-eod`, `tcbbo`, `cbbo-1s` and `cbbo-1m` had no converter, and `dbn-go-file parquet` refused them. Instrument definitions keep the fields of their DBN version: those of version 1 or 2 have the four that version 3 dropped, and those of version 3 have the legs of a multi-leg instrument. `fetch_range` of `dbn-go-mcp-data` accepts the new schemas too, within its spending limits, and caches definitions of every version with the columns of version 3.
- * Add `--allow` and `--deny` to `dbn-go-mcp-data`, which say what `fetch_range` may download. A rule is `DATASET/SCHEMA` with `*` as a wildcard, such as `--deny '*/mbo'` or `--allow 'GLBX.MDP3/ohlcv-*'`; a deny rule wins over an allow rule, and with neither everything is allowed as before. A refused request asks nothing of Databento, data already in the cache is still served, and the server does not start with a rule that names no schema. See the [README](cmd/dbn-go-mcp-data/README.md#allowing-and-denying-datasets-and-schemas).
- * Both MCP servers tell a client their real version. They said `0.0.1` in every release.
- * The MCP tools take `ohlcv-eod` as a schema. It was missing from the list they accept.
- * `dbn-go-file parquet` writes rows in batches of 65,536, into row groups of up to 1,048,576 rows, where it wrote one value at a time into a single row group. It no longer leaves an empty `.parquet` file behind for a schema it cannot convert.
- * Parquet files of a stream with `ts_out` have a `ts_out` column, before `symbol`. The send time was dropped.
- * hist: Add `GetRangeToWriter`, which copies a `timeseries.get_range` response to an `io.Writer` as it arrives instead of holding it in memory.
- * hist: Fix a request that succeeded being reported as an error. The Historical API answers HTTP 206 Partial Content when it can serve only part of what was asked, such as a date range that begins before a symbol first traded, and the body is the data there is. Every status but 200 was taken as a failure, so `GetRange`, `GetRangeToWriter` and the other calls returned `HTTP 206 Partial Content` with the data in the error message. A 206 is now a success, as it is in Databento's own clients.
- * hist: Add `ResponseInfo`, which says whether a response was partial and holds the API's warnings (its `X-Warning` header). `GetRangeToWriter` returns it. `GetRange` and the other functions, which return only the data, pass it to a handler set with `SetWarningHandler`, which by default logs it with `slog`, so that a program does not take partial data in silence.
- * `dbn-go-mcp-data` says when `fetch_range` got only part of what was asked. The part is cached, and the result, later answers from the cache, and `list_cache` all have `partial` set, with Databento's reason in `warnings`. The download now goes straight to disk instead of being held in memory.
- * `dbn-go-hist` takes `--key-file`, a file to read the API key from, and reads the `DATABENTO_API_KEY_FILE` environment variable, as the MCP servers already did. This keeps the key off the command line and out of shell history.
- * `dbn-go-hist get-range` streams the response to its output instead of holding it in memory, and replaces the output file only once the whole response has arrived. It used to empty the file before asking about cost, so cancelling, or a failed download, lost what was there.
- * Add `dbn-go-live-server`, a local server that speaks the Databento Live (LSG) wire protocol with `replay` and `stream` subcommands, for testing Live clients without the real gateway (#11, #30, thanks @mfelker). It serves DBN v3 only: `replay` merges multiple files and subscriptions by timestamp with `--rate`, `--start`, `--remap`, `--clock`, and `--at-end` playback controls, while `stream` fans out live DBN data from stdin (`-`), named pipes, or files (including `Schema_Mixed` live captures with in-band `SymbolMappingMsg` records). It is included in the release archives, Homebrew formula, and Docker image. See [`cmd/README.md`](cmd/README.md#dbn-go-live-server).
- * Add the public `TemporalMerger`, a k-way merge of DBN record streams ordered by `ts_recv` (or header `ts_event` for schemas without it), with ties going to the stream added first. Streams can be added while a merge is in progress. `Add` rejects a nil stream with `ErrNilRecordSource`.
- * Add raw-record helpers: `RecordIndexTs`, `ShiftRecordTimestamps`, `UpgradeRecordToV3`, `DbnScanner.LastRecordV3`, `AppendRecord`, and `SymbolMappingMsgV2.AppendRaw`.
- * live: Add server-side control messages: `ParseAuthenticationRequestMsg`, `ParseSubscriptionRequestMsg`, `ParseUnsubscriptionRequestMsg`, and `ParseSessionStartMsg`; `Encode` for `GreetingMsg`, `ChallengeRequestMsg`, and `AuthenticationResponseMsg`; and `VerifyCramReply` (#30, thanks @mfelker). `SubscriptionRequestMsg` gains `ID` and `Partial` for subscriptions whose symbol lists span several messages.
- * live: Control-message parsing tolerates CRLF line endings, and `NewAuthenticationRequestMsg` sets `SlowReaderBehavior` to its default, `warn`.
- * live/server: Add `Server`/`ServerConfig` (file replay) and `StreamServer`/`StreamConfig` (live stream and message-bus fan-out via `Publish`, `IngestReader`, and `IngestSource`), including pre-start and mid-session subscribe/unsubscribe (`is_last=0` chunk assembly and `ALL_SYMBOLS`), plus the `ParseStartSpec`, `ParseRemapSpec`, `ParseClockMode`, and `ParseAtEnd` helpers behind `dbn-go-live-server` (#11, #30, thanks @mfelker).
- * Read instrument definitions in DBN version 1. `Visit`, `DecodeInstrumentDefMsg`, `UpgradeRecordToV3` and `DbnScanner.LastRecordV3` used to return an error for one; they now upgrade it to version 3, as they do a version 2 definition. This matters more than it sounds: Databento's [DBN page](https://databento.com/docs/standards-and-conventions/databento-binary-encoding) says ten datasets are served in version 3 and all the others in version 1, so a definition file downloaded from `EQUS.MINI`, for one, could not be read. `replay.Source` and `dbn-go-live-server` accept version 1 definition files too. `InstrumentDefMsgV1` is the 360-byte layout itself, for a caller that wants the four fields version 3 dropped; it was checked field by field against Databento's `dbn` crate, v0.76.0. `ErrUnsupportedV1Definition`, which no release carried, is gone.
- * Add `NewInstrumentDefMsgV1`, with upstream's defaults, and fuzz the version 1 definition with the other record layouts. A new target, `FuzzUpgradeRecordToV3`, upgrades arbitrary bytes as a record of any DBN version, and `FuzzDbnScanner` now checks `LastRecordV3` and the length an upgraded record states.
- * Fix `UpgradeRecordToV3` and `DbnScanner.LastRecordV3` accepting a record that is only a header. `UpgradeRecordToV3` refused one passed alone but copied it out when other bytes followed it in the buffer, and `LastRecordV3` copied one out of a stream with `ts_out`. Both now return `ErrNoRecord`, as the decoders do. The new fuzz target found it.
- * Test `dbn-go-live-server` with several `dbn-go-live` clients at once, each its own process (`tests/exercise_dbn-go-live-server-clients.sh`, part of `task test-dbn-go-live-server`). Six clients listen to one stream and each must receive what it subscribed to, and twelve replay sessions run side by side. With `-v`, `dbn-go-live-server stream` now logs when a session has started, which is when a client begins to receive what is published; the test waits for that before it sends the stream's input.
- * Fix a crash reading DBN from standard input. `MakeCompressedReader` returned no closer for `-`, so the `defer closer.Close()` its documentation asks for panicked, as it did in `dbn-go-file` (for example `dbn-go-file metadata -`). It now returns a closer that leaves standard input open.
- * Fix `MakeCompressedReader` leaving its zstd decoder running. A reader that stopped before the end of a large `.zst` file left the decoder's goroutines and buffers behind when it was closed, which in `dbn-go-live-server` was one set for every client that left mid-replay. Closing the reader now ends the decoder. Closing does not wait on a pipe or standard input that has nothing to give.
- * Fix `STypeFromString` to accept `nasdaq_symbol` and `cms_symbol` so `SType` values round-trip through `String()` (#30, thanks @mfelker).
- * Fix the quantity of a statistic upgraded from DBN version 1 or 2 that has none. Those versions say a statistic has no quantity with 2147483647, the largest value of their 32-bit field, and version 3 says it with the largest value of its 64-bit one. `DecodeStatMsg`, `Visit`, `UpgradeRecordToV3` and `DbnScanner.LastRecordV3` carried the old number over, so such a statistic read as a quantity of 2147483647. They now give `StatMsgV3_UNDEF_STAT_QUANTITY`, as Databento's library does. `dbn-go-chart` drew that number as a quantity for statistics files of versions 1 and 2, and now leaves it out.
- * Fix the links between the command pages of the documentation site. Each page of `dbn-go-hist` and `dbn-go-file` linked to the others' Markdown files, which do not exist once Hugo has built the site, so every such link was a 404. `docs markdown --hugo` now writes them as relrefs, which Hugo resolves and refuses to build when a page is missing. `tests/check_markdown_links.sh` checks the pages of the site as well as the READMEs, and `task docs-check` runs it over the generated command pages.
- * Two links in the README pointed at line numbers of source files that have long since moved, and now point at the files.
- * The documentation site is built with Hugo 0.172.2 and version 0.16.0 of its theme, hugo-book. It was held at Hugo 0.169.0, the last that could compile the older theme's Sass; the newer theme is plain CSS.
- * The installation tabs of the two MCP pages on the documentation site show their file paths as code. The text inside a tab was not read as Markdown, so the paths appeared between literal backticks.
- * Fix the header of a statistic or instrument definition upgraded from an older DBN version. `DecodeStatMsg`, `DecodeInstrumentDefMsg` and `Visit` returned the version 3 record with the length of the layout it was read from, so encoding it gave a record whose header disagreed with its size. The header now carries the version 3 length, as upgraded error, system and symbol mapping records already did.
- * Update Go dependencies, including `mcp-go` v1.10.0, which fixes several faults in its SSE server, `duckdb-go/v2` v2.20001.0 (DuckDB 2.0.1) with `ntduckbox` v0.4.0, `arrow-go/v18` v18.9.0, `klauspost/compress` v1.21.0, `bubbletea` v2.4.1 and `lipgloss` v2.1.1. `dbn-go-chart` moves to `flint-ntcharts` v0.4.1, and its web page to the matching `ntshim` v0.7.1.
+ * Add `dbn-go-live-server`, a local server that speaks Databento's Live protocol (#11, #30, thanks @mfelker). It sends DBN version 3 only. See [`cmd/README.md`](cmd/README.md#dbn-go-live-server).
+   * `replay` plays DBN files back, merged by time, with `--rate`, `--start`, `--remap`, `--clock` and `--at-end` to control playback.
+   * `stream` sends live DBN from standard input, a named pipe or files on to every client.
+ * Add the `live/server` package (`dbn_live_server`), which has the same servers for use from Go: `Server` replays files, and `StreamServer` sends on what you give it with `Publish`, `IngestReader` or `IngestSource`. Clients can subscribe and unsubscribe before and during a session (#11, #30, thanks @mfelker).
+ * live: Add the server's side of the control messages: `ParseAuthenticationRequestMsg`, `ParseSubscriptionRequestMsg`, `ParseUnsubscriptionRequestMsg`, `ParseSessionStartMsg` and `VerifyCramReply`, and `Encode` for `GreetingMsg`, `ChallengeRequestMsg` and `AuthenticationResponseMsg` (#30, thanks @mfelker).
+ * live: `SubscriptionRequestMsg` has an `ID` (#30, thanks @mfelker). Control messages may end in CRLF, and `NewAuthenticationRequestMsg` sets `SlowReaderBehavior` to its default, `warn`.
+
+### Charts
+
+ * Add `dbn-go-chart`, which charts a DBN file, or part of it by symbol, instrument, time or record count. It draws an interactive terminal chart, a terminal or PNG image, an Apache ECharts page, or a flint chart document. It is a separate Go module, because `flint-ntcharts` needs Go 1.26.8.
+ * Add a web page that does the same in the browser. The file is read there and is not uploaded.
+
+### Core library
+
+ * Add the `replay` package (`dbn_replay`), for a program that draws recorded data frame by frame. It starts no goroutine and never reads the clock: the caller says what time it is. See the [README](README.md#replay).
+   * `Player` merges streams and hands out the records that are due, a limited number per call. It can seek either way and loop.
+   * `Symbols` resolves instrument IDs for each stream.
+   * `Source` reads a plain or zstd stream of any DBN version as version 3.
+ * Add the `levels` package (`dbn_levels`), which gives the price levels each publisher showed, as of any time, from MBP-1 and MBP-10 records. `At` gives the levels at a time, `NewChanges` what changed between two times, and `Sampler.BestAcross` the best bid and offer across the publishers you name. That is not the national best bid and offer. See the [README](README.md#price-levels).
+ * Add `Trim`, which cuts a stream to a time window, symbols and publishers without re-encoding records, and corrects the metadata to match.
+ * Add `TemporalMerger`, which merges streams (`RecordSource`) in time order. `NewTemporalMergerOrdered` and `MergeOrder` can order by event time, and can hold an OHLCV bar until its interval ends. `PeekRecord` looks at the next record without taking it. Adding a nil stream returns `ErrNilRecordSource`.
+ * Add `MakeCompressedReaderFrom`, which reads plain or zstd DBN from any `io.Reader`, without a file or a goroutine. It refuses a zstd window over 128 MB (`DefaultZstdMaxWindow`) unless `WithZstdMaxWindow` allows it.
+ * Read instrument definitions in DBN version 1. The scanner upgrades them to version 3, as it does version 2. `InstrumentDefMsgV1` and `NewInstrumentDefMsgV1` give the version 1 layout itself, with the four fields that version 3 dropped.
+ * Add helpers for raw records: `RecordIndexTs`, `ShiftRecordTimestamps`, `UpgradeRecordToV3`, `DbnScanner.LastRecordV3`, `AppendRecord` and `SymbolMappingMsgV2.AppendRaw`.
+ * The library, `hist` and `live` build for `js/wasm`, and CI checks it. The reader also works with TinyGo (`-gc=boehm`).
+ * Add the HKEX off-market trade publishers `Publisher_XhkgOmdcXoff` and `Publisher_XhkfOmddXoff`, from DBN 0.77.
+ * Fix a crash reading DBN from standard input, as in `dbn-go-file metadata -`. `MakeCompressedReader` returned no closer for `-`.
+ * Fix `MakeCompressedReader` leaving its zstd decoder running when a file was closed before its end.
+ * Fix the record length in the header of a statistic or instrument definition upgraded from an older version. It was the old layout's length.
+ * Fix `STypeFromString` to accept `nasdaq_symbol` and `cms_symbol` (#30, thanks @mfelker).
+
+### Parquet
+
+ * Convert the schemas that had no converter: `mbo`, `definition`, `ohlcv-eod`, `tcbbo`, `cbbo-1s` and `cbbo-1m`. Definitions keep the fields of their own DBN version.
+ * Follow the encoder in Databento's DBN library, version 0.77. Two keys that the Python client adds are left out, `ARROW:schema` and `pandas`. See [`cmd/README.md`](cmd/README.md#dbn-go-file-parquet) for the layout.
+ * Write rows in batches, into row groups of up to 1,048,576 rows.
+ * Fix the `ts_out` column being dropped, and an empty `.parquet` file being left behind for a schema that could not be converted.
+
+### Historical API and `dbn-go-hist`
+
+ * Add `GetRangeToWriter`, which writes a response to an `io.Writer` as it arrives instead of holding it in memory. `dbn-go-hist get-range` uses it.
+ * Fix HTTP 206 Partial Content being reported as an error. Databento sends it when it can serve only part of a request, such as a range that begins before a symbol first traded. You now get the data there is.
+ * Add `ResponseInfo`, which says whether a response was partial and holds the API's warnings. `GetRangeToWriter` returns it. The functions that return only data log it with `LogWarnings`, unless `SetWarningHandler` sends it elsewhere.
+ * `dbn-go-hist --key-file`, or the `DATABENTO_API_KEY_FILE` environment variable, reads the API key from a file, which keeps it out of your shell history.
+ * Fix `dbn-go-hist get-range` emptying the output file before it asked about the cost. The file is now replaced only once the whole download has arrived.
+
+### MCP servers
+
+ * Add `--allow` and `--deny` to `dbn-go-mcp-data`. A rule is `DATASET/SCHEMA` with `*` as a wildcard, such as `--allow 'GLBX.MDP3/ohlcv-*'`, and a deny rule wins over an allow rule. Data already in the cache is still served.
+ * `fetch_range` says when it got only part of a range. The part is cached, and the result, later answers from the cache, and `list_cache` show `partial` with Databento's reason in `warnings`. Downloads go straight to disk instead of being held in memory.
+ * Both servers tell clients their real version, where they always said `0.0.1`, and accept `ohlcv-eod` as a schema.
+
+### Documentation and dependencies
+
+ * Fix the links between the command pages of the documentation site, which all led to a 404.
+ * Update Go dependencies, including `mcp-go` v1.10.0, which fixes several faults in its SSE server, `duckdb-go/v2` v2.20001.0 (DuckDB 2.0.1), `arrow-go/v18` v18.9.0, `klauspost/compress` v1.21.0, `bubbletea` v2.4.1 and `lipgloss` v2.1.1.
+
+</details>
 
 ## v0.12.0 (2026-11-30)
 
