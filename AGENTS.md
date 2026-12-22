@@ -20,7 +20,8 @@ Key capabilities:
 ├── hist/                   # Historical API client
 ├── replay/                 # Caller-driven replay: bounded-batch player, symbols, stream source (builds for wasm)
 ├── levels/                 # Price levels over time from MBP-1 and MBP-10 (builds for wasm)
-├── live/                   # Live API client and replay server
+├── live/                   # Live API client
+│   └── server/             # Live servers: replay of DBN files, and fan-out of a stream
 ├── cmd/                    # CLI tools
 │   ├── dbn-go-chart/       # DBN charts via flint-ntcharts (separate module, Go 1.26.8); web/ is its browser page
 │   ├── dbn-go-file/        # DBN file processing (parquet, split, etc.)
@@ -76,12 +77,12 @@ go test ./...
 
 Running tests without API calls:
 ```bash
-go test && go test ./live
+go test && go test ./live/...
 ```
 
 ### WebAssembly
 
-The root package, `hist`, and `live` must keep compiling for `GOOS=js GOARCH=wasm`; `task cross-wasm` (part of `task ci`) checks that and runs `internal/wasmtest`, `replay` and `levels` under Node. Ginkgo does not compile for js/wasm, so a test that must run there uses the standard `testing` package: `replay` and `levels` use it throughout, and tests of the root package that must run there live in `internal/wasmtest`. The root package must not import networking, HTTP, terminal, Arrow, Parquet, or CLI packages (`imports_test.go`).
+The root package, `hist`, `live` and `live/server` must keep compiling for `GOOS=js GOARCH=wasm`; `task cross-wasm` (part of `task ci`) checks that and runs `internal/wasmtest`, `replay` and `levels` under Node. Ginkgo does not compile for js/wasm, so a test that must run there uses the standard `testing` package: `replay` and `levels` use it throughout, and tests of the root package that must run there live in `internal/wasmtest`. The root package must not import networking, HTTP, terminal, Arrow, Parquet, or CLI packages (`imports_test.go`).
 
 `dbn-go-chart` also builds for js/wasm, as the chart page in `cmd/dbn-go-chart/web` (`task chart-web` serves it, `task test-chart-web` drives its WebAssembly under Node, and `task test-chart-web-browser` opens and drops files on it in headless Chrome, which `task ci` does not run). Its files without a build tag are shared by the command and the page; `main.go` and `output.go` are `!js`, and `web_js.go` is the page's entry point. The page's flint compiler comes from `nimbleterminal.dev/ntshim/flintchart`. Shared files must not import `flint-ntcharts/envelope` or anything else that reaches Bubble Tea, which does not compile for js/wasm.
 
@@ -108,7 +109,8 @@ Existing files keep the years they already have, such as `2024-2025`.
 - Historical API: `dbn_hist` (import path `github.com/NimbleMarkets/dbn-go/hist`)
 - Replay: `dbn_replay` (`.../replay`). No goroutines and no reads of the wall clock: the caller passes time in
 - Price levels: `dbn_levels` (`.../levels`), from MBP records only. An order book builder from MBO lives in another library and is deliberately not here
-- Live API: `dbn_live` (import path `github.com/NimbleMarkets/dbn-go/live`)
+- Live API client: `dbn_live` (import path `github.com/NimbleMarkets/dbn-go/live`)
+- Live servers: `dbn_live_server` (`.../live/server`). It uses the messages of `dbn_live`; the client does not import it
 
 ### Error Handling
 - Use sentinel errors defined in `errors.go`

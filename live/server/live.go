@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Neomantra Corp
 
-package dbn_live
+package dbn_live_server
 
 import (
 	"bytes"
@@ -20,6 +20,7 @@ import (
 
 	"github.com/NimbleMarkets/dbn-go"
 	"github.com/NimbleMarkets/dbn-go/internal/version"
+	dbn_live "github.com/NimbleMarkets/dbn-go/live"
 )
 
 // DefaultStreamBufferSize is the default per-session record buffer capacity for StreamServer.
@@ -108,8 +109,8 @@ type StreamServer struct {
 func NewStreamServer(cfg StreamConfig) (*StreamServer, error) {
 	customNow := cfg.Now != nil
 	cfg = cfg.withDefaults()
-	if cfg.ApiKey != "" && len(cfg.ApiKey) != API_KEY_LENGTH {
-		return nil, fmt.Errorf("invalid API key: must be %d characters, got %d", API_KEY_LENGTH, len(cfg.ApiKey))
+	if cfg.ApiKey != "" && len(cfg.ApiKey) != dbn_live.API_KEY_LENGTH {
+		return nil, fmt.Errorf("invalid API key: must be %d characters, got %d", dbn_live.API_KEY_LENGTH, len(cfg.ApiKey))
 	}
 	if cfg.AtEnd == AtEndLoop {
 		return nil, errors.New("invalid at-end \"loop\": stream server supports \"hold\" or \"close\"")
@@ -749,7 +750,7 @@ func (s *streamSession) handleControl(item controlItem) error {
 	}
 }
 
-func (s *streamSession) subscribe(sub *SubscriptionRequestMsg) error {
+func (s *streamSession) subscribe(sub *dbn_live.SubscriptionRequestMsg) error {
 	schema, err := subscriptionSchema(sub.Schema)
 	if err != nil {
 		return s.writeError(dbn.ErrorCode_InvalidSubscription, err.Error())
@@ -861,7 +862,7 @@ func (s *streamSession) upsertSymbolSubLocked(sub symbolSub) {
 	s.symbolSubs = append(s.symbolSubs, sub)
 }
 
-func (s *streamSession) unsubscribe(unsub *UnsubscriptionRequestMsg) error {
+func (s *streamSession) unsubscribe(unsub *dbn_live.UnsubscriptionRequestMsg) error {
 	schema, err := subscriptionSchema(unsub.Schema)
 	if err != nil {
 		return s.writeError(dbn.ErrorCode_InvalidSubscription, err.Error())

@@ -314,6 +314,8 @@ The general model is:
 
 The source for `dbn-go-live` illustrates [using this `dbn_live` module](./cmd/dbn-go-live/main.go).
 
+To test a client without Databento's gateway, run [`dbn-go-live-server`](./cmd/README.md#dbn-go-live-server), or start a server from Go with the [`/live/server`](https://pkg.go.dev/github.com/NimbleMarkets/dbn-go/live/server) package.
+
 
 ## Tools
 

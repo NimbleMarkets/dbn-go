@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Neomantra Corp
 
-package dbn_live
+package dbn_live_server
 
 import (
 	"errors"
@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/NimbleMarkets/dbn-go"
+	dbn_live "github.com/NimbleMarkets/dbn-go/live"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -77,7 +78,7 @@ func (c *stalledConn) writeCalls() int {
 
 // zstdSession returns a started zstd session writing to conn, as it is once
 // the metadata has been sent.
-func zstdSession(conn net.Conn, auth AuthenticationRequestMsg) *sessionConn {
+func zstdSession(conn net.Conn, auth dbn_live.AuthenticationRequestMsg) *sessionConn {
 	GinkgoHelper()
 	auth.Compression = dbn.Compress_ZStd
 	s := newSessionConn(conn)
@@ -95,7 +96,7 @@ var _ = Describe("sessionConn closeStream", func() {
 	It("returns when the peer has stopped reading", func() {
 		conn := newStalledConn()
 		DeferCleanup(conn.Close)
-		s := zstdSession(conn, AuthenticationRequestMsg{})
+		s := zstdSession(conn, dbn_live.AuthenticationRequestMsg{})
 		conn.set(func(c *stalledConn) { c.stalled = true })
 
 		closed := make(chan struct{})
@@ -111,7 +112,7 @@ var _ = Describe("sessionConn closeStream", func() {
 	It("writes nothing more after a failed write", func() {
 		conn := newStalledConn()
 		DeferCleanup(conn.Close)
-		s := zstdSession(conn, AuthenticationRequestMsg{})
+		s := zstdSession(conn, dbn_live.AuthenticationRequestMsg{})
 
 		conn.set(func(c *stalledConn) { c.failing = errors.New("connection reset") })
 		Expect(s.writeSystemAt(syntheticT0, time.Now(), dbn.SystemCode_Heartbeat, "Heartbeat")).To(Succeed())
@@ -130,7 +131,7 @@ var _ = Describe("sessionConn ts_out", func() {
 		conn := newStalledConn()
 		DeferCleanup(conn.Close)
 		s := newSessionConn(conn)
-		s.auth = &AuthenticationRequestMsg{TsOut: true}
+		s.auth = &dbn_live.AuthenticationRequestMsg{TsOut: true}
 		Expect(s.initWriter(testServerDataset, syntheticT0, time.Now())).To(Succeed())
 
 		record := make([]byte, 4*254)

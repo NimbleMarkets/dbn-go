@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Neomantra Corp
 
-package dbn_live
+package dbn_live_server
 
 import (
 	"os"
@@ -12,14 +12,14 @@ import (
 )
 
 var _ = Describe("fileIndex", func() {
-	const mbp1 = "../tests/data/test_data.mbp-1.v3.dbn.zst"
-	const trades = "../tests/data/test_data.trades.v3.dbn.zst"
+	const mbp1 = "../../tests/data/test_data.mbp-1.v3.dbn.zst"
+	const trades = "../../tests/data/test_data.trades.v3.dbn.zst"
 
 	var idx *fileIndex
 
 	BeforeEach(func() {
 		var err error
-		idx, err = newFileIndex([]string{"../tests/data/test_data.mbp-1.v3.dbn.zst", "../tests/data/test_data.trades.v3.*"})
+		idx, err = newFileIndex([]string{"../../tests/data/test_data.mbp-1.v3.dbn.zst", "../../tests/data/test_data.trades.v3.*"})
 		Expect(err).ToNot(HaveOccurred())
 	})
 
@@ -40,7 +40,7 @@ var _ = Describe("fileIndex", func() {
 	})
 
 	It("de-duplicates overlapping patterns", func() {
-		dup, err := newFileIndex([]string{mbp1, "../tests/data/test_data.mbp-1.v3.*", mbp1})
+		dup, err := newFileIndex([]string{mbp1, "../../tests/data/test_data.mbp-1.v3.*", mbp1})
 		Expect(err).ToNot(HaveOccurred())
 		Expect(dup.files("GLBX.MDP3", dbn.Schema_Mbp1)).To(HaveLen(1))
 	})
@@ -93,7 +93,7 @@ var _ = Describe("fileIndex", func() {
 	})
 
 	It("errors on an empty glob and names unreadable files", func() {
-		_, err := newFileIndex([]string{"../tests/data/does-not-exist-*.dbn"})
+		_, err := newFileIndex([]string{"../../tests/data/does-not-exist-*.dbn"})
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring("does-not-exist-*.dbn"))
 
@@ -105,14 +105,14 @@ var _ = Describe("fileIndex", func() {
 	})
 
 	It("indexes v1 definition files and replays them as version 3", func() {
-		v1, err := newFileIndex([]string{"../tests/data/test_data.definition.v1.dbn.zst"})
+		v1, err := newFileIndex([]string{"../../tests/data/test_data.definition.v1.dbn.zst"})
 		Expect(err).ToNot(HaveOccurred())
 		files := v1.files("XNAS.ITCH", dbn.Schema_Definition)
 		Expect(files).To(HaveLen(1))
 		Expect(files[0].Meta.VersionNum).To(Equal(uint8(dbn.HeaderVersion1)))
 
 		// The version 2 file holds the same two records, so it has the same timeline.
-		v2, err := newFileIndex([]string{"../tests/data/test_data.definition.v2.dbn.zst"})
+		v2, err := newFileIndex([]string{"../../tests/data/test_data.definition.v2.dbn.zst"})
 		Expect(err).ToNot(HaveOccurred())
 		first1, last1 := v1.timeline("XNAS.ITCH")
 		first2, last2 := v2.timeline("XNAS.ITCH")
@@ -135,7 +135,7 @@ var _ = Describe("fileIndex", func() {
 	})
 
 	It("de-duplicates the same file spelled differently", func() {
-		dup, err := newFileIndex([]string{mbp1, "../tests/../tests/data/test_data.mbp-1.v3.dbn.zst"})
+		dup, err := newFileIndex([]string{mbp1, "../../tests/../tests/data/test_data.mbp-1.v3.dbn.zst"})
 		Expect(err).ToNot(HaveOccurred())
 		files := dup.files("GLBX.MDP3", dbn.Schema_Mbp1)
 		Expect(files).To(HaveLen(1))

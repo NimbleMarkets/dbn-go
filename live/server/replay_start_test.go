@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Neomantra Corp
 
-package dbn_live
+package dbn_live_server
 
 import (
 	"bufio"
@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/NimbleMarkets/dbn-go"
+	dbn_live "github.com/NimbleMarkets/dbn-go/live"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -100,7 +101,7 @@ var _ = Describe("Server replay by instrument ID", func() {
 		addr, stop := startTestServer(ServerConfig{Files: []string{path}, Clock: ClockSession, AtEnd: AtEndClose})
 		DeferCleanup(stop)
 
-		sub := SubscriptionRequestMsg{Schema: "trades", StypeIn: dbn.SType_InstrumentId, Symbols: []string{"5482"}}
+		sub := dbn_live.SubscriptionRequestMsg{Schema: "trades", StypeIn: dbn.SType_InstrumentId, Symbols: []string{"5482"}}
 		_, scanner := connectClient(addr, nil, sub)
 		recs := readUntil(scanner, 2*time.Second, isData)
 		Expect(recordTsRecv(recs[len(recs)-1].raw)).To(Equal(start))
@@ -115,7 +116,7 @@ var _ = Describe("Server replay by instrument ID", func() {
 		addr, stop := startTestServer(ServerConfig{Files: []string{path}, Clock: ClockSession, AtEnd: AtEndClose})
 		DeferCleanup(stop)
 
-		sub := SubscriptionRequestMsg{Schema: "trades", StypeIn: dbn.SType_InstrumentId, Symbols: []string{"ESH1"}}
+		sub := dbn_live.SubscriptionRequestMsg{Schema: "trades", StypeIn: dbn.SType_InstrumentId, Symbols: []string{"ESH1"}}
 		_, scanner := connectClient(addr, nil, sub)
 		recs := readUntil(scanner, 2*time.Second, func(rec streamRecord) bool { return rec.rtype == dbn.RType_Error })
 		Expect(recs[len(recs)-1].rtype).To(Equal(dbn.RType_Error))

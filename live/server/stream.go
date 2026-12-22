@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Neomantra Corp
 
-package dbn_live
+package dbn_live_server
 
 import (
 	"bytes"
@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/NimbleMarkets/dbn-go"
+	dbn_live "github.com/NimbleMarkets/dbn-go/live"
 )
 
 // defaultHeartbeatInterval applies when the auth request has no heartbeat_interval_s.
@@ -32,28 +33,28 @@ var errClientGone = errors.New("client disconnected")
 
 // controlItem is one parsed client control message.
 type controlItem struct {
-	sub   *SubscriptionRequestMsg   // a complete subscription
-	unsub *UnsubscriptionRequestMsg // a complete unsubscription
-	err   error                     // an unparseable line
-	start bool                      // start_session
+	sub   *dbn_live.SubscriptionRequestMsg   // a complete subscription
+	unsub *dbn_live.UnsubscriptionRequestMsg // a complete unsubscription
+	err   error                              // an unparseable line
+	start bool                               // start_session
 }
 
 // subscriptionAssembler merges is_last=0 chunks into one subscription or unsubscription.
 type subscriptionAssembler struct {
-	pending      *SubscriptionRequestMsg
-	pendingUnsub *UnsubscriptionRequestMsg
+	pending      *dbn_live.SubscriptionRequestMsg
+	pendingUnsub *dbn_live.UnsubscriptionRequestMsg
 }
 
 // parse interprets a control line. It returns ok=false for a subscription or
 // unsubscription chunk that awaits more chunks.
 func (a *subscriptionAssembler) parse(line []byte) (item controlItem, ok bool) {
-	if _, err := ParseSessionStartMsg(line); err == nil {
+	if _, err := dbn_live.ParseSessionStartMsg(line); err == nil {
 		return controlItem{start: true}, true
 	}
 	trimmed := bytes.TrimRight(line, "\r\n")
 	first, _, _ := bytes.Cut(trimmed, []byte{'|'})
 	if string(first) == "unsubscribe" {
-		unsub, err := ParseUnsubscriptionRequestMsg(line)
+		unsub, err := dbn_live.ParseUnsubscriptionRequestMsg(line)
 		if err != nil {
 			a.pending = nil
 			a.pendingUnsub = nil
@@ -74,7 +75,7 @@ func (a *subscriptionAssembler) parse(line []byte) (item controlItem, ok bool) {
 		}
 		return controlItem{unsub: a.takeUnsub()}, true
 	}
-	sub, err := ParseSubscriptionRequestMsg(line)
+	sub, err := dbn_live.ParseSubscriptionRequestMsg(line)
 	if err != nil {
 		a.pending = nil
 		a.pendingUnsub = nil
@@ -97,7 +98,7 @@ func (a *subscriptionAssembler) parse(line []byte) (item controlItem, ok bool) {
 }
 
 // take returns and clears the pending subscription, or nil.
-func (a *subscriptionAssembler) take() *SubscriptionRequestMsg {
+func (a *subscriptionAssembler) take() *dbn_live.SubscriptionRequestMsg {
 	sub := a.pending
 	a.pending = nil
 	if sub != nil {
@@ -107,7 +108,7 @@ func (a *subscriptionAssembler) take() *SubscriptionRequestMsg {
 }
 
 // takeUnsub returns and clears the pending unsubscription, or nil.
-func (a *subscriptionAssembler) takeUnsub() *UnsubscriptionRequestMsg {
+func (a *subscriptionAssembler) takeUnsub() *dbn_live.UnsubscriptionRequestMsg {
 	unsub := a.pendingUnsub
 	a.pendingUnsub = nil
 	if unsub != nil {
@@ -284,7 +285,7 @@ func (s *session) uncoveredRanges(schema dbn.Schema, id uint32, want []tsRange) 
 // and adds its sources to the merge. Its records start at the session's join
 // point if it was made before start_session, at the current playback time if
 // made after, or at its own start for an intraday replay.
-func (s *session) subscribe(sub *SubscriptionRequestMsg, beforeStart bool) error {
+func (s *session) subscribe(sub *dbn_live.SubscriptionRequestMsg, beforeStart bool) error {
 	dataset := s.auth.Dataset
 	schema, err := subscriptionSchema(sub.Schema)
 	if err != nil {
@@ -425,7 +426,7 @@ func (s *session) subscribe(sub *SubscriptionRequestMsg, beforeStart bool) error
 
 // unsubscribe removes the requested symbols (or ALL_SYMBOLS) for unsub.Schema
 // from the session's active streams and acknowledges with SystemCode_UnsubscribeAck.
-func (s *session) unsubscribe(unsub *UnsubscriptionRequestMsg) error {
+func (s *session) unsubscribe(unsub *dbn_live.UnsubscriptionRequestMsg) error {
 	schema, err := subscriptionSchema(unsub.Schema)
 	if err != nil {
 		return s.writeError(dbn.ErrorCode_InvalidSubscription, err.Error())

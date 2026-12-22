@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Neomantra Corp
 
-package dbn_live
+package dbn_live_server
 
 import (
 	"bufio"
@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/NimbleMarkets/dbn-go"
+	dbn_live "github.com/NimbleMarkets/dbn-go/live"
 	"github.com/klauspost/compress/zstd"
 )
 
@@ -50,7 +51,7 @@ type sessionConn struct {
 	remoteAddr string
 
 	id   string
-	auth *AuthenticationRequestMsg // set once authenticated
+	auth *dbn_live.AuthenticationRequestMsg // set once authenticated
 
 	heartbeat  time.Duration // heartbeat interval
 	out        *bufio.Writer // buffered output, over zw when compressing
@@ -90,8 +91,8 @@ func (s *sessionConn) handshakeClient(lsgVersion, apiKey string, timeout time.Du
 	if err != nil {
 		return err
 	}
-	greeting := (&GreetingMsg{LsgVersion: lsgVersion}).Encode()
-	challenge := (&ChallengeRequestMsg{Cram: cram}).Encode()
+	greeting := (&dbn_live.GreetingMsg{LsgVersion: lsgVersion}).Encode()
+	challenge := (&dbn_live.ChallengeRequestMsg{Cram: cram}).Encode()
 	if _, err := s.conn.Write(append(greeting, challenge...)); err != nil {
 		return fmt.Errorf("write greeting: %w", err)
 	}
@@ -100,13 +101,13 @@ func (s *sessionConn) handshakeClient(lsgVersion, apiKey string, timeout time.Du
 	if err != nil {
 		return fmt.Errorf("read auth request: %w", err)
 	}
-	req, err := ParseAuthenticationRequestMsg(line)
+	req, err := dbn_live.ParseAuthenticationRequestMsg(line)
 	if err != nil {
 		return s.failAuth(fmt.Sprintf("Invalid authentication request: %v.", err))
 	}
 
 	if apiKey != "" {
-		if !VerifyCramReply(apiKey, cram, req.Auth) {
+		if !dbn_live.VerifyCramReply(apiKey, cram, req.Auth) {
 			return s.failAuth("Authentication failed.")
 		}
 	} else if !isWellFormedCramReply(req.Auth) {
@@ -121,7 +122,7 @@ func (s *sessionConn) handshakeClient(lsgVersion, apiKey string, timeout time.Du
 
 	s.id = strconv.FormatUint(nextID.Add(1), 10)
 	s.auth = req
-	resp := (&AuthenticationResponseMsg{Success: "1", SessionID: s.id}).Encode()
+	resp := (&dbn_live.AuthenticationResponseMsg{Success: "1", SessionID: s.id}).Encode()
 	if _, err := s.conn.Write(resp); err != nil {
 		return fmt.Errorf("write auth response: %w", err)
 	}
@@ -130,7 +131,7 @@ func (s *sessionConn) handshakeClient(lsgVersion, apiKey string, timeout time.Du
 
 // failAuth sends a failure response and returns an error describing it.
 func (s *sessionConn) failAuth(msg string) error {
-	resp := (&AuthenticationResponseMsg{Success: "0", Error: msg}).Encode()
+	resp := (&dbn_live.AuthenticationResponseMsg{Success: "0", Error: msg}).Encode()
 	if _, err := s.conn.Write(resp); err != nil {
 		return fmt.Errorf("write auth failure %q: %w", msg, err)
 	}
@@ -407,7 +408,7 @@ func (s *session) handshake() error {
 // BUCKET_ID_LENGTH characters.
 func isWellFormedCramReply(reply string) bool {
 	const hexLen = 64
-	if len(reply) != hexLen+1+BUCKET_ID_LENGTH || reply[hexLen] != '-' {
+	if len(reply) != hexLen+1+dbn_live.BUCKET_ID_LENGTH || reply[hexLen] != '-' {
 		return false
 	}
 	for i := 0; i < hexLen; i++ {

@@ -312,7 +312,7 @@ $ docker run -it --rm \
 
 `dbn-go-live-server` is a local server that speaks the Databento Live (LSG) wire protocol.  It has two subcommands:
  * `replay` ( also the default when invoked without a subcommand): replays one or more DBN files on disk with configurable pacing, clock, and timestamp remapping.
- * `stream`: fans out a live DBN stream (from stdin `-`, a named pipe/FIFO, or files) to connected clients.  In Go code, [`dbn_live.StreamServer`](https://pkg.go.dev/github.com/NimbleMarkets/dbn-go/live#StreamServer) can also be fed directly from a message bus or a [`dbn.RecordSource`](https://pkg.go.dev/github.com/NimbleMarkets/dbn-go#RecordSource) via `Publish` and `IngestSource`.
+ * `stream`: fans out a live DBN stream (from stdin `-`, a named pipe/FIFO, or files) to connected clients.  In Go code, [`dbn_live_server.StreamServer`](https://pkg.go.dev/github.com/NimbleMarkets/dbn-go/live/server#StreamServer) can also be fed directly from a message bus or a [`dbn.RecordSource`](https://pkg.go.dev/github.com/NimbleMarkets/dbn-go#RecordSource) via `Publish` and `IngestSource`.
 
 Point any Live client at it, such as `dbn-go-live`, `dbn_live.LiveClient`, or Databento's official Python, Rust, and C++ clients, to test your code without a real gateway.  It does not need a Databento account and does not incur billing.
 

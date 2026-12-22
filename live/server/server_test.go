@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Neomantra Corp
 
-package dbn_live
+package dbn_live_server
 
 import (
 	"bufio"
@@ -14,11 +14,12 @@ import (
 	"time"
 
 	"github.com/NimbleMarkets/dbn-go"
+	dbn_live "github.com/NimbleMarkets/dbn-go/live"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
 
-const testServerFile = "../tests/data/test_data.mbp-1.v3.dbn.zst"
+const testServerFile = "../../tests/data/test_data.mbp-1.v3.dbn.zst"
 const testServerDataset = "GLBX.MDP3"
 
 // startTestServer starts a Server on an ephemeral loopback port and returns
@@ -43,10 +44,10 @@ func startTestServer(cfg ServerConfig) (addr *net.TCPAddr, stop func()) {
 	}
 }
 
-func newTestClient(addr *net.TCPAddr, dataset string, encoding dbn.Encoding) *LiveClient {
+func newTestClient(addr *net.TCPAddr, dataset string, encoding dbn.Encoding) *dbn_live.LiveClient {
 	GinkgoHelper()
-	client, err := NewLiveClient(LiveConfig{
-		ApiKey:   strings.Repeat("a", API_KEY_LENGTH),
+	client, err := dbn_live.NewLiveClient(dbn_live.LiveConfig{
+		ApiKey:   strings.Repeat("a", dbn_live.API_KEY_LENGTH),
 		Dataset:  dataset,
 		Gateway:  "127.0.0.1",
 		Port:     uint16(addr.Port),
@@ -69,12 +70,12 @@ func dialAuthenticated(addr *net.TCPAddr) (net.Conn, *bufio.Reader) {
 		_, err = r.ReadBytes('\n')
 		Expect(err).ToNot(HaveOccurred())
 	}
-	auth := generateCramReply(strings.Repeat("k", API_KEY_LENGTH), "anything")
+	auth := generateCramReply(strings.Repeat("k", dbn_live.API_KEY_LENGTH), "anything")
 	_, err = conn.Write([]byte("auth=" + auth + "|dataset=" + testServerDataset + "\n"))
 	Expect(err).ToNot(HaveOccurred())
 	line, err := r.ReadBytes('\n')
 	Expect(err).ToNot(HaveOccurred())
-	Expect(NewAuthenticationResponseMsgFromBytes(line).Success).To(Equal("1"))
+	Expect(dbn_live.NewAuthenticationResponseMsgFromBytes(line).Success).To(Equal("1"))
 	return conn, r
 }
 
@@ -121,7 +122,7 @@ var _ = Describe("Server", func() {
 		It("rejects an API key of the wrong length", func() {
 			_, err := NewServer(ServerConfig{Files: []string{testServerFile}, Rate: 1, ApiKey: "foo"})
 			Expect(err).To(MatchError(ContainSubstring("invalid API key")))
-			_, err = NewServer(ServerConfig{Files: []string{testServerFile}, Rate: 1, ApiKey: strings.Repeat("a", API_KEY_LENGTH)})
+			_, err = NewServer(ServerConfig{Files: []string{testServerFile}, Rate: 1, ApiKey: strings.Repeat("a", dbn_live.API_KEY_LENGTH)})
 			Expect(err).ToNot(HaveOccurred())
 		})
 
@@ -146,7 +147,7 @@ var _ = Describe("Server", func() {
 		})
 
 		It("fails when no files match", func() {
-			_, err := NewServer(ServerConfig{Files: []string{"../tests/data/does-not-exist-*.dbn"}})
+			_, err := NewServer(ServerConfig{Files: []string{"../../tests/data/does-not-exist-*.dbn"}})
 			Expect(err).To(HaveOccurred())
 		})
 	})
@@ -157,19 +158,19 @@ var _ = Describe("Server", func() {
 			defer stop()
 
 			client := newTestClient(addr, testServerDataset, dbn.Encoding_Dbn)
-			sessionID, err := client.Authenticate(strings.Repeat("a", API_KEY_LENGTH))
+			sessionID, err := client.Authenticate(strings.Repeat("a", dbn_live.API_KEY_LENGTH))
 			Expect(err).ToNot(HaveOccurred())
 			Expect(sessionID).To(Equal("1"))
 			Expect(client.GetLsgVersion()).ToNot(BeEmpty())
 
 			client2 := newTestClient(addr, testServerDataset, dbn.Encoding_Dbn)
-			sessionID2, err := client2.Authenticate(strings.Repeat("b", API_KEY_LENGTH))
+			sessionID2, err := client2.Authenticate(strings.Repeat("b", dbn_live.API_KEY_LENGTH))
 			Expect(err).ToNot(HaveOccurred())
 			Expect(sessionID2).To(Equal("2"))
 		})
 
 		It("accepts the right key and rejects a wrong key when ApiKey is set", func() {
-			goodKey := strings.Repeat("g", API_KEY_LENGTH)
+			goodKey := strings.Repeat("g", dbn_live.API_KEY_LENGTH)
 			addr, stop := startTestServer(ServerConfig{Rate: 1, ApiKey: goodKey})
 			defer stop()
 
@@ -179,7 +180,7 @@ var _ = Describe("Server", func() {
 			Expect(sessionID).ToNot(BeEmpty())
 
 			bad := newTestClient(addr, testServerDataset, dbn.Encoding_Dbn)
-			_, err = bad.Authenticate(strings.Repeat("w", API_KEY_LENGTH))
+			_, err = bad.Authenticate(strings.Repeat("w", dbn_live.API_KEY_LENGTH))
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring("Authentication failed."))
 		})
@@ -189,7 +190,7 @@ var _ = Describe("Server", func() {
 			defer stop()
 
 			client := newTestClient(addr, "XNAS.ITCH", dbn.Encoding_Dbn)
-			_, err := client.Authenticate(strings.Repeat("a", API_KEY_LENGTH))
+			_, err := client.Authenticate(strings.Repeat("a", dbn_live.API_KEY_LENGTH))
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring("Unknown dataset XNAS.ITCH."))
 		})
@@ -199,7 +200,7 @@ var _ = Describe("Server", func() {
 			defer stop()
 
 			client := newTestClient(addr, testServerDataset, dbn.Encoding_Json)
-			_, err := client.Authenticate(strings.Repeat("a", API_KEY_LENGTH))
+			_, err := client.Authenticate(strings.Repeat("a", dbn_live.API_KEY_LENGTH))
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring("Unsupported encoding json; dbn-go-live-server supports dbn only."))
 		})
@@ -208,7 +209,7 @@ var _ = Describe("Server", func() {
 			addr, stop := startTestServer(ServerConfig{Rate: 1})
 			defer stop()
 
-			attempt := func(auth string) *AuthenticationResponseMsg {
+			attempt := func(auth string) *dbn_live.AuthenticationResponseMsg {
 				conn, err := net.Dial("tcp", addr.String())
 				Expect(err).ToNot(HaveOccurred())
 				defer conn.Close()
@@ -221,7 +222,7 @@ var _ = Describe("Server", func() {
 				Expect(err).ToNot(HaveOccurred())
 				line, err := r.ReadBytes('\n')
 				Expect(err).ToNot(HaveOccurred())
-				resp := NewAuthenticationResponseMsgFromBytes(line)
+				resp := dbn_live.NewAuthenticationResponseMsgFromBytes(line)
 				Expect(resp).ToNot(BeNil())
 				if resp.Success == "0" {
 					_, err = r.ReadBytes('\n')
@@ -239,7 +240,7 @@ var _ = Describe("Server", func() {
 			Expect(attempt(strings.Repeat("a", 64) + "-abcd").Success).To(Equal("0"))
 			Expect(attempt(strings.Repeat("a", 64) + "_abcde").Success).To(Equal("0"))
 
-			wellFormed := generateCramReply(strings.Repeat("k", API_KEY_LENGTH), "anything")
+			wellFormed := generateCramReply(strings.Repeat("k", dbn_live.API_KEY_LENGTH), "anything")
 			Expect(attempt(wellFormed).Success).To(Equal("1"))
 		})
 
@@ -253,16 +254,16 @@ var _ = Describe("Server", func() {
 			r := bufio.NewReader(conn)
 			greeting, err := r.ReadBytes('\n')
 			Expect(err).ToNot(HaveOccurred())
-			Expect(NewGreetingMsgFromBytes(greeting)).ToNot(BeNil())
+			Expect(dbn_live.NewGreetingMsgFromBytes(greeting)).ToNot(BeNil())
 			challenge, err := r.ReadBytes('\n')
 			Expect(err).ToNot(HaveOccurred())
-			Expect(NewChallengeRequestMsgFromBytes(challenge).Cram).To(MatchRegexp(`^[A-Za-z0-9]{32}$`))
+			Expect(dbn_live.NewChallengeRequestMsgFromBytes(challenge).Cram).To(MatchRegexp(`^[A-Za-z0-9]{32}$`))
 
 			_, err = conn.Write([]byte("hello=world\n"))
 			Expect(err).ToNot(HaveOccurred())
 			line, err := r.ReadBytes('\n')
 			Expect(err).ToNot(HaveOccurred())
-			resp := NewAuthenticationResponseMsgFromBytes(line)
+			resp := dbn_live.NewAuthenticationResponseMsgFromBytes(line)
 			Expect(resp).ToNot(BeNil())
 			Expect(resp.Success).To(Equal("0"))
 			_, err = r.ReadBytes('\n')

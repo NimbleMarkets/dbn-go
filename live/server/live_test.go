@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Neomantra Corp
 
-package dbn_live_test
+package dbn_live_server_test
 
 import (
 	"bytes"
@@ -13,6 +13,7 @@ import (
 
 	"github.com/NimbleMarkets/dbn-go"
 	dbn_live "github.com/NimbleMarkets/dbn-go/live"
+	dbn_live_server "github.com/NimbleMarkets/dbn-go/live/server"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -96,16 +97,16 @@ func (l *trackingListener) Accept() (net.Conn, error) {
 	return gc, nil
 }
 
-func startStreamServer(cfg dbn_live.StreamConfig) (*dbn_live.StreamServer, *net.TCPAddr) {
+func startStreamServer(cfg dbn_live_server.StreamConfig) (*dbn_live_server.StreamServer, *net.TCPAddr) {
 	srv, addr, _ := startTrackedStreamServer(cfg)
 	return srv, addr
 }
 
-func startTrackedStreamServer(cfg dbn_live.StreamConfig) (*dbn_live.StreamServer, *net.TCPAddr, *trackingListener) {
+func startTrackedStreamServer(cfg dbn_live_server.StreamConfig) (*dbn_live_server.StreamServer, *net.TCPAddr, *trackingListener) {
 	if cfg.Logger == nil {
 		cfg.Logger = slog.New(slog.DiscardHandler)
 	}
-	srv, err := dbn_live.NewStreamServer(cfg)
+	srv, err := dbn_live_server.NewStreamServer(cfg)
 	Expect(err).ToNot(HaveOccurred())
 
 	rawLn, err := net.Listen("tcp", "127.0.0.1:0")
@@ -128,9 +129,9 @@ var _ = Describe("StreamServer", func() {
 	const testKey = "db-0123456789abcdef0123456789abc"
 
 	It("fans out published records from a message bus to multiple subscribed clients", func() {
-		srv, addr := startStreamServer(dbn_live.StreamConfig{
+		srv, addr := startStreamServer(dbn_live_server.StreamConfig{
 			Datasets: []string{"GLBX.MDP3"},
-			AtEnd:    dbn_live.AtEndClose,
+			AtEnd:    dbn_live_server.AtEndClose,
 		})
 		srv.MapSymbol("GLBX.MDP3", dbn.SType_RawSymbol, "ESH1", "ESH1", 5482, 1609113600000000000, 1609200000000000000)
 		srv.MapSymbol("GLBX.MDP3", dbn.SType_RawSymbol, "NQH1", "NQH1", 9999, 1609113600000000000, 1609200000000000000)
@@ -243,9 +244,9 @@ var _ = Describe("StreamServer", func() {
 	})
 
 	It("prepares a version 1 definition stream", func() {
-		srv, _ := startStreamServer(dbn_live.StreamConfig{AtEnd: dbn_live.AtEndClose})
+		srv, _ := startStreamServer(dbn_live_server.StreamConfig{AtEnd: dbn_live_server.AtEndClose})
 
-		reader, closer, err := dbn.MakeCompressedReader("../tests/data/test_data.definition.v1.dbn.zst", false)
+		reader, closer, err := dbn.MakeCompressedReader("../../tests/data/test_data.definition.v1.dbn.zst", false)
 		Expect(err).ToNot(HaveOccurred())
 		defer closer.Close()
 
@@ -257,12 +258,12 @@ var _ = Describe("StreamServer", func() {
 	})
 
 	It("streams a DBN reader with WaitForClient and AtEndClose", func() {
-		srv, addr := startStreamServer(dbn_live.StreamConfig{
-			AtEnd:         dbn_live.AtEndClose,
+		srv, addr := startStreamServer(dbn_live_server.StreamConfig{
+			AtEnd:         dbn_live_server.AtEndClose,
 			WaitForClient: true,
 		})
 
-		reader, closer, err := dbn.MakeCompressedReader("../tests/data/test_data.mbp-1.v3.dbn.zst", false)
+		reader, closer, err := dbn.MakeCompressedReader("../../tests/data/test_data.mbp-1.v3.dbn.zst", false)
 		Expect(err).ToNot(HaveOccurred())
 		defer closer.Close()
 
@@ -312,9 +313,9 @@ var _ = Describe("StreamServer", func() {
 	})
 
 	It("resolves pending symbol subscriptions from in-band SymbolMappingMsg records", func() {
-		srv, addr := startStreamServer(dbn_live.StreamConfig{
+		srv, addr := startStreamServer(dbn_live_server.StreamConfig{
 			Datasets:      []string{"GLBX.MDP3"},
-			AtEnd:         dbn_live.AtEndClose,
+			AtEnd:         dbn_live_server.AtEndClose,
 			WaitForClient: true,
 		})
 
@@ -399,10 +400,10 @@ var _ = Describe("StreamServer", func() {
 	})
 
 	It("does not block Publish or fast clients when slow readers lag, preserving all records on warn and marking the exact gap on skip without dropping mappings", func() {
-		srv, addr, ln := startTrackedStreamServer(dbn_live.StreamConfig{
+		srv, addr, ln := startTrackedStreamServer(dbn_live_server.StreamConfig{
 			Datasets:   []string{"GLBX.MDP3"},
 			BufferSize: 16,
-			AtEnd:      dbn_live.AtEndClose,
+			AtEnd:      dbn_live_server.AtEndClose,
 		})
 		srv.MapSymbol("GLBX.MDP3", dbn.SType_RawSymbol, "ESH1", "ESH1", 5482, 1000, dbn.UNDEF_TIMESTAMP)
 
@@ -614,9 +615,9 @@ var _ = Describe("StreamServer", func() {
 	})
 
 	It("does not cross-deliver mixed RType_Mbp1 to tbbo subscribers", func() {
-		srv, addr := startStreamServer(dbn_live.StreamConfig{
+		srv, addr := startStreamServer(dbn_live_server.StreamConfig{
 			Datasets: []string{"GLBX.MDP3"},
-			AtEnd:    dbn_live.AtEndClose,
+			AtEnd:    dbn_live_server.AtEndClose,
 		})
 		srv.MapSymbol("GLBX.MDP3", dbn.SType_RawSymbol, "ESH1", "ESH1", 5482, 1000, dbn.UNDEF_TIMESTAMP)
 
@@ -679,9 +680,9 @@ var _ = Describe("StreamServer", func() {
 	})
 
 	It("forwards in-band SymbolMappingMsgs to ALL_SYMBOLS and reports unresolved symbols at EndInput", func() {
-		srv, addr := startStreamServer(dbn_live.StreamConfig{
+		srv, addr := startStreamServer(dbn_live_server.StreamConfig{
 			Datasets: []string{"GLBX.MDP3"},
-			AtEnd:    dbn_live.AtEndClose,
+			AtEnd:    dbn_live_server.AtEndClose,
 		})
 		// Pre-load one mapping so the table is already non-empty before clients subscribe.
 		srv.MapSymbol("GLBX.MDP3", dbn.SType_RawSymbol, "ESH1", "ESH1", 5482, 1000, dbn.UNDEF_TIMESTAMP)
@@ -829,9 +830,9 @@ var _ = Describe("StreamServer", func() {
 	})
 
 	It("rejects subscriptions with start on StreamServer", func() {
-		srv, addr := startStreamServer(dbn_live.StreamConfig{
+		srv, addr := startStreamServer(dbn_live_server.StreamConfig{
 			Datasets: []string{"GLBX.MDP3"},
-			AtEnd:    dbn_live.AtEndClose,
+			AtEnd:    dbn_live_server.AtEndClose,
 		})
 		srv.MapSymbol("GLBX.MDP3", dbn.SType_RawSymbol, "ESH1", "ESH1", 5482, 1000, dbn.UNDEF_TIMESTAMP)
 
@@ -874,8 +875,8 @@ var _ = Describe("StreamServer", func() {
 	})
 
 	It("accepts multiple datasets when StreamConfig.Datasets is empty until datasets are registered", func() {
-		_, addr := startStreamServer(dbn_live.StreamConfig{
-			AtEnd: dbn_live.AtEndClose,
+		_, addr := startStreamServer(dbn_live_server.StreamConfig{
+			AtEnd: dbn_live_server.AtEndClose,
 		})
 
 		for _, ds := range []string{"GLBX.MDP3", "XNAS.ITCH"} {
@@ -895,9 +896,9 @@ var _ = Describe("StreamServer", func() {
 	})
 
 	It("supports unsubscribing specific symbols, ALL_SYMBOLS, and pending symbols on StreamServer", func() {
-		srv, addr := startStreamServer(dbn_live.StreamConfig{
+		srv, addr := startStreamServer(dbn_live_server.StreamConfig{
 			Datasets: []string{"GLBX.MDP3"},
-			AtEnd:    dbn_live.AtEndClose,
+			AtEnd:    dbn_live_server.AtEndClose,
 		})
 		srv.MapSymbol("GLBX.MDP3", dbn.SType_RawSymbol, "ESH1", "ESH1", 5482, 1000, dbn.UNDEF_TIMESTAMP)
 		srv.MapSymbol("GLBX.MDP3", dbn.SType_RawSymbol, "NQH1", "NQH1", 5483, 1000, dbn.UNDEF_TIMESTAMP)
@@ -1028,9 +1029,9 @@ var _ = Describe("StreamServer", func() {
 	})
 
 	It("rolls an already-resolved symbol subscription to a new InstrumentID when remapped mid-stream", func() {
-		srv, addr := startStreamServer(dbn_live.StreamConfig{
+		srv, addr := startStreamServer(dbn_live_server.StreamConfig{
 			Datasets: []string{"GLBX.MDP3"},
-			AtEnd:    dbn_live.AtEndClose,
+			AtEnd:    dbn_live_server.AtEndClose,
 		})
 		srv.MapSymbol("GLBX.MDP3", dbn.SType_RawSymbol, "ESH1", "ESH1", 5482, 0, dbn.UNDEF_TIMESTAMP)
 
@@ -1114,11 +1115,11 @@ var _ = Describe("StreamServer", func() {
 	})
 
 	It("disconnects a stalled warn client whose inbox reaches MaxBufferSize", func() {
-		srv, addr := startStreamServer(dbn_live.StreamConfig{
+		srv, addr := startStreamServer(dbn_live_server.StreamConfig{
 			Datasets:      []string{"GLBX.MDP3"},
 			BufferSize:    4,
 			MaxBufferSize: 12,
-			AtEnd:         dbn_live.AtEndHold,
+			AtEnd:         dbn_live_server.AtEndHold,
 		})
 		srv.MapSymbol("GLBX.MDP3", dbn.SType_RawSymbol, "ESH1", "ESH1", 5482, 0, dbn.UNDEF_TIMESTAMP)
 

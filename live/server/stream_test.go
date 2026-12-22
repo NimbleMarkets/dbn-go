@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Neomantra Corp
 
-package dbn_live
+package dbn_live_server
 
 import (
 	"bufio"
@@ -11,13 +11,14 @@ import (
 	"time"
 
 	"github.com/NimbleMarkets/dbn-go"
+	dbn_live "github.com/NimbleMarkets/dbn-go/live"
 	"github.com/klauspost/compress/zstd"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
 
-const testStreamMbp1File = "../tests/data/test_data.mbp-1.v3.dbn.zst"
-const testStreamTradesFile = "../tests/data/test_data.trades.v3.dbn.zst"
+const testStreamMbp1File = "../../tests/data/test_data.mbp-1.v3.dbn.zst"
+const testStreamTradesFile = "../../tests/data/test_data.trades.v3.dbn.zst"
 
 const testStreamFirstTs uint64 = 1609160400006001487
 
@@ -33,10 +34,10 @@ func startStreamServer(cfg ServerConfig) *net.TCPAddr {
 }
 
 // startStreamClient authenticates, subscribes to mbp-1 and trades for ESH1, and starts.
-func startStreamClient(addr *net.TCPAddr, mutate func(*LiveConfig)) (*LiveClient, *dbn.DbnScanner) {
+func startStreamClient(addr *net.TCPAddr, mutate func(*dbn_live.LiveConfig)) (*dbn_live.LiveClient, *dbn.DbnScanner) {
 	GinkgoHelper()
-	cfg := LiveConfig{
-		ApiKey:  strings.Repeat("a", API_KEY_LENGTH),
+	cfg := dbn_live.LiveConfig{
+		ApiKey:  strings.Repeat("a", dbn_live.API_KEY_LENGTH),
 		Dataset: testServerDataset,
 		Gateway: "127.0.0.1",
 		Port:    uint16(addr.Port),
@@ -44,13 +45,13 @@ func startStreamClient(addr *net.TCPAddr, mutate func(*LiveConfig)) (*LiveClient
 	if mutate != nil {
 		mutate(&cfg)
 	}
-	client, err := NewLiveClient(cfg)
+	client, err := dbn_live.NewLiveClient(cfg)
 	Expect(err).ToNot(HaveOccurred())
 	DeferCleanup(func() { _ = client.Stop() })
 	_, err = client.Authenticate(cfg.ApiKey)
 	Expect(err).ToNot(HaveOccurred())
 	for _, schema := range []string{"mbp-1", "trades"} {
-		Expect(client.Subscribe(SubscriptionRequestMsg{
+		Expect(client.Subscribe(dbn_live.SubscriptionRequestMsg{
 			Schema: schema, StypeIn: dbn.SType_RawSymbol, Symbols: []string{"ESH1"},
 		})).To(Succeed())
 	}
@@ -70,12 +71,12 @@ func dialManual(addr *net.TCPAddr, extraAuth string) (net.Conn, *bufio.Reader) {
 	Expect(err).ToNot(HaveOccurred())
 	_, err = r.ReadBytes('\n') // challenge
 	Expect(err).ToNot(HaveOccurred())
-	auth := generateCramReply(strings.Repeat("a", API_KEY_LENGTH), "x")
+	auth := generateCramReply(strings.Repeat("a", dbn_live.API_KEY_LENGTH), "x")
 	_, err = conn.Write([]byte("auth=" + auth + "|dataset=" + testServerDataset + extraAuth + "\n"))
 	Expect(err).ToNot(HaveOccurred())
 	line, err := r.ReadBytes('\n')
 	Expect(err).ToNot(HaveOccurred())
-	Expect(NewAuthenticationResponseMsgFromBytes(line).Success).To(Equal("1"))
+	Expect(dbn_live.NewAuthenticationResponseMsgFromBytes(line).Success).To(Equal("1"))
 	return conn, r
 }
 
@@ -219,7 +220,7 @@ var _ = Describe("Server streaming", func() {
 
 	It("appends ts_out when requested", func() {
 		addr := startStreamServer(ServerConfig{Rate: 0, AtEnd: AtEndClose})
-		_, scanner := startStreamClient(addr, func(c *LiveConfig) { c.SendTsOut = true })
+		_, scanner := startStreamClient(addr, func(c *dbn_live.LiveConfig) { c.SendTsOut = true })
 		meta, err := scanner.Metadata()
 		Expect(err).ToNot(HaveOccurred())
 		Expect(meta.TsOut).To(Equal(uint8(1)))
@@ -289,9 +290,9 @@ var _ = Describe("Server streaming", func() {
 	It("reports unresolved symbols", func() {
 		addr := startStreamServer(ServerConfig{Rate: 0, AtEnd: AtEndClose})
 		client := newTestClient(addr, testServerDataset, dbn.Encoding_Dbn)
-		_, err := client.Authenticate(strings.Repeat("a", API_KEY_LENGTH))
+		_, err := client.Authenticate(strings.Repeat("a", dbn_live.API_KEY_LENGTH))
 		Expect(err).ToNot(HaveOccurred())
-		Expect(client.Subscribe(SubscriptionRequestMsg{Schema: "mbp-1", StypeIn: dbn.SType_RawSymbol, Symbols: []string{"NOPE"}})).To(Succeed())
+		Expect(client.Subscribe(dbn_live.SubscriptionRequestMsg{Schema: "mbp-1", StypeIn: dbn.SType_RawSymbol, Symbols: []string{"NOPE"}})).To(Succeed())
 		Expect(client.Start()).To(Succeed())
 
 		recs := readRecords(client.GetDbnScanner(), -1)
@@ -358,7 +359,7 @@ var _ = Describe("Server streaming", func() {
 
 	It("holds with heartbeats", func() {
 		addr := startStreamServer(ServerConfig{Rate: 0, AtEnd: AtEndHold})
-		_, scanner := startStreamClient(addr, func(c *LiveConfig) { c.HeartbeatInterval = time.Second })
+		_, scanner := startStreamClient(addr, func(c *dbn_live.LiveConfig) { c.HeartbeatInterval = time.Second })
 		Expect(dataRecords(readRecords(scanner, 8))).To(HaveLen(4))
 
 		next := make(chan []streamRecord, 1)
@@ -379,7 +380,7 @@ var _ = Describe("Server streaming", func() {
 		srv, err := NewServer(ServerConfig{Files: []string{testStreamMbp1File}, Rate: 1})
 		Expect(err).ToNot(HaveOccurred())
 		s := newSession(srv, newStalledConn())
-		s.auth = &AuthenticationRequestMsg{}
+		s.auth = &dbn_live.AuthenticationRequestMsg{}
 		s.heartbeat = time.Hour
 		Expect(s.initWriter(testServerDataset, syntheticT0, time.Now())).To(Succeed())
 		s.readerDone = make(chan struct{}) // the client is still there

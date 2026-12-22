@@ -37,7 +37,7 @@ jobs:
 
     - name: WebAssembly
       run: |
-        GOOS=js GOARCH=wasm go build -o /dev/null . ./hist ./live ./replay ./levels ./cmd/dbn-go-wasm-bench/wasm ./internal/wasmtest/...
+        GOOS=js GOARCH=wasm go build -o /dev/null . ./hist ./live/... ./replay ./levels ./cmd/dbn-go-wasm-bench/wasm ./internal/wasmtest/...
         GOOS=js GOARCH=wasm go test -v -exec "$(go env GOROOT)/lib/wasm/go_js_wasm_exec" ./internal/wasmtest ./replay ./levels
 
     - name: Live Server Exercise

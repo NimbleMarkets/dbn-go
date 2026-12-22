@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Neomantra Corp
 
-package dbn_live
+package dbn_live_server
 
 import (
 	"errors"
@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/NimbleMarkets/dbn-go"
+	dbn_live "github.com/NimbleMarkets/dbn-go/live"
 )
 
 // maxServerRate is the largest accepted ServerConfig.Rate.
@@ -151,8 +152,8 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 	if math.IsNaN(cfg.Rate) || math.IsInf(cfg.Rate, 0) || cfg.Rate < 0 || cfg.Rate > maxServerRate {
 		return nil, fmt.Errorf("invalid rate %v: must be between 0 and %g", cfg.Rate, maxServerRate)
 	}
-	if cfg.ApiKey != "" && len(cfg.ApiKey) != API_KEY_LENGTH {
-		return nil, fmt.Errorf("invalid API key: must be %d characters, got %d", API_KEY_LENGTH, len(cfg.ApiKey))
+	if cfg.ApiKey != "" && len(cfg.ApiKey) != dbn_live.API_KEY_LENGTH {
+		return nil, fmt.Errorf("invalid API key: must be %d characters, got %d", dbn_live.API_KEY_LENGTH, len(cfg.ApiKey))
 	}
 
 	index, err := newFileIndex(cfg.Files)

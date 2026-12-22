@@ -20,7 +20,7 @@ import (
 
 	"github.com/NimbleMarkets/dbn-go"
 	"github.com/NimbleMarkets/dbn-go/internal/version"
-	dbn_live "github.com/NimbleMarkets/dbn-go/live"
+	dbn_live_server "github.com/NimbleMarkets/dbn-go/live/server"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 )
@@ -61,7 +61,7 @@ func bindReplayFlags(fs *pflag.FlagSet, f *ReplayFlags) {
 	fs.StringVar(&f.Remap, "remap", "none", "Timestamp remapping: 'none', 'today', or a duration such as '-72h'")
 	fs.StringVar(&f.Clock, "clock", "shared", "Playback clock: 'shared' (one clock for all clients) or 'session' (one per connection)")
 	fs.StringVar(&f.AtEnd, "at-end", "hold", "When the data runs out: 'hold', 'loop', or 'close'")
-	fs.DurationVar(&f.SlowReaderLag, "slow-reader-lag", dbn_live.DefaultSlowReaderLag, "Lag after which a client is treated as a slow reader")
+	fs.DurationVar(&f.SlowReaderLag, "slow-reader-lag", dbn_live_server.DefaultSlowReaderLag, "Lag after which a client is treated as a slow reader")
 	fs.BoolVarP(&f.Verbose, "verbose", "v", false, "Verbose logging")
 }
 
@@ -71,7 +71,7 @@ func bindStreamFlags(fs *pflag.FlagSet, f *StreamFlags) {
 	fs.StringVarP(&f.Listen, "listen", "l", "127.0.0.1:13000", "Address to listen on")
 	fs.StringVarP(&f.ApiKey, "api-key", "k", "", "Require this API key (default: accept any well-formed key)")
 	fs.StringVar(&f.AtEnd, "at-end", "hold", "When the stream ends: 'hold' or 'close'")
-	fs.IntVar(&f.BufferSize, "buffer-size", dbn_live.DefaultStreamBufferSize, "Per-session record buffer capacity")
+	fs.IntVar(&f.BufferSize, "buffer-size", dbn_live_server.DefaultStreamBufferSize, "Per-session record buffer capacity")
 	fs.BoolVar(&f.WaitForClient, "wait-for-client", true, "Wait for the first client session to start before consuming the input stream")
 	fs.BoolVarP(&f.ForceZstd, "zstd", "z", false, "Force zstd decompression on input (useful for stdin)")
 	fs.BoolVarP(&f.Verbose, "verbose", "v", false, "Verbose logging")
@@ -154,23 +154,23 @@ func makeLogger(verbose bool) *slog.Logger {
 }
 
 // makeServerConfig validates the time-control flags and builds the ServerConfig.
-func makeServerConfig(config ReplayFlags, logger *slog.Logger) (dbn_live.ServerConfig, error) {
-	var cfg dbn_live.ServerConfig
+func makeServerConfig(config ReplayFlags, logger *slog.Logger) (dbn_live_server.ServerConfig, error) {
+	var cfg dbn_live_server.ServerConfig
 	var err error
 
-	cfg.Start, err = dbn_live.ParseStartSpec(config.Start)
+	cfg.Start, err = dbn_live_server.ParseStartSpec(config.Start)
 	if err != nil {
 		return cfg, fmt.Errorf("--start: %w", err)
 	}
-	cfg.Remap, err = dbn_live.ParseRemapSpec(config.Remap)
+	cfg.Remap, err = dbn_live_server.ParseRemapSpec(config.Remap)
 	if err != nil {
 		return cfg, fmt.Errorf("--remap: %w", err)
 	}
-	cfg.Clock, err = dbn_live.ParseClockMode(config.Clock)
+	cfg.Clock, err = dbn_live_server.ParseClockMode(config.Clock)
 	if err != nil {
 		return cfg, fmt.Errorf("--clock: %w", err)
 	}
-	cfg.AtEnd, err = dbn_live.ParseAtEnd(config.AtEnd)
+	cfg.AtEnd, err = dbn_live_server.ParseAtEnd(config.AtEnd)
 	if err != nil {
 		return cfg, fmt.Errorf("--at-end: %w", err)
 	}
@@ -191,7 +191,7 @@ func runReplay(config ReplayFlags) error {
 		return err
 	}
 
-	server, err := dbn_live.NewServer(cfg)
+	server, err := dbn_live_server.NewServer(cfg)
 	if err != nil {
 		return fmt.Errorf("failed to create server: %w", err)
 	}
@@ -233,11 +233,11 @@ type streamInput struct {
 func runStream(config StreamFlags) error {
 	logger := makeLogger(config.Verbose)
 
-	atEnd, err := dbn_live.ParseAtEnd(config.AtEnd)
+	atEnd, err := dbn_live_server.ParseAtEnd(config.AtEnd)
 	if err != nil {
 		return fmt.Errorf("--at-end: %w", err)
 	}
-	cfg := dbn_live.StreamConfig{
+	cfg := dbn_live_server.StreamConfig{
 		Datasets:      config.Datasets,
 		ApiKey:        config.ApiKey,
 		AtEnd:         atEnd,
@@ -245,7 +245,7 @@ func runStream(config StreamFlags) error {
 		WaitForClient: config.WaitForClient,
 		Logger:        logger,
 	}
-	server, err := dbn_live.NewStreamServer(cfg)
+	server, err := dbn_live_server.NewStreamServer(cfg)
 	if err != nil {
 		return fmt.Errorf("failed to create stream server: %w", err)
 	}

@@ -79,6 +79,7 @@ tasks:
       - hist/*.go
       - internal/**/*.go
       - live/*.go
+      - live/server/*.go
       - replay/*.go
       - levels/*.go
       - cmd/**/*.go
@@ -138,7 +139,7 @@ tasks:
       GOOS: js
       GOARCH: wasm
     cmds:
-      - go build -mod=readonly -o /dev/null . ./hist ./live ./replay ./levels ./cmd/dbn-go-wasm-bench/wasm ./internal/wasmtest/...
+      - go build -mod=readonly -o /dev/null . ./hist ./live/... ./replay ./levels ./cmd/dbn-go-wasm-bench/wasm ./internal/wasmtest/...
       # The root package's own tests use Ginkgo, which does not compile for
       # js/wasm, so the tests that run there live in internal/wasmtest.
       - go vet -mod=readonly ./internal/wasmtest/... ./replay ./levels ./cmd/dbn-go-wasm-bench/wasm
@@ -374,6 +375,7 @@ tasks:
       - go.sum
       - ./*.go
       - live/*.go
+      - live/server/*.go
       - internal/version/*.go
       - cmd/dbn-go-live-server/*.go
     generates:
@@ -488,6 +490,7 @@ tasks:
       - hist/*.go
       - internal/**/*.go
       - live/*.go
+      - live/server/*.go
       - replay/*.go
       - levels/*.go
       - levels/testdata/*

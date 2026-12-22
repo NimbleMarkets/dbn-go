@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Neomantra Corp
 
-package dbn_live_test
+package dbn_live_server_test
 
 import (
 	"bytes"
@@ -10,6 +10,7 @@ import (
 
 	"github.com/NimbleMarkets/dbn-go"
 	dbn_live "github.com/NimbleMarkets/dbn-go/live"
+	dbn_live_server "github.com/NimbleMarkets/dbn-go/live/server"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -57,9 +58,9 @@ var _ = Describe("StreamServer metadata mapping intervals", func() {
 	// Its subscription is pending until the metadata's mappings are loaded,
 	// and must be resolved by them.
 	It("resolves a subscription made before the metadata was loaded", func() {
-		srv, addr := startStreamServer(dbn_live.StreamConfig{
+		srv, addr := startStreamServer(dbn_live_server.StreamConfig{
 			Datasets:      []string{dataset},
-			AtEnd:         dbn_live.AtEndClose,
+			AtEnd:         dbn_live_server.AtEndClose,
 			WaitForClient: true,
 		})
 		meta := &dbn.Metadata{
@@ -137,7 +138,7 @@ var _ = Describe("StreamServer metadata mapping intervals", func() {
 	// "mixed" names a file that holds several schemas. It is not a schema a
 	// client can subscribe to: acknowledging it would deliver nothing.
 	It("rejects a subscription to schema mixed", func() {
-		srv, addr := startStreamServer(dbn_live.StreamConfig{Datasets: []string{dataset}, AtEnd: dbn_live.AtEndClose})
+		srv, addr := startStreamServer(dbn_live_server.StreamConfig{Datasets: []string{dataset}, AtEnd: dbn_live_server.AtEndClose})
 		srv.MapSymbol(dataset, dbn.SType_RawSymbol, "ESH1", "ESH1", 5482, day1, day2)
 
 		client, err := dbn_live.NewLiveClient(dbn_live.LiveConfig{
@@ -184,7 +185,7 @@ var _ = Describe("StreamServer metadata mapping intervals", func() {
 	// metadata lists both intervals up front; each must take effect when the
 	// stream reaches it, not when the metadata is loaded.
 	It("follows a continuous symbol's roll at the record timestamps", func() {
-		srv, addr := startStreamServer(dbn_live.StreamConfig{Datasets: []string{dataset}, AtEnd: dbn_live.AtEndClose})
+		srv, addr := startStreamServer(dbn_live_server.StreamConfig{Datasets: []string{dataset}, AtEnd: dbn_live_server.AtEndClose})
 		srv.LoadMetadata(&dbn.Metadata{
 			VersionNum:    dbn.HeaderVersion3,
 			Schema:        dbn.Schema_Ohlcv1S,

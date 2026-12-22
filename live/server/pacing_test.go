@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Neomantra Corp
 
-package dbn_live
+package dbn_live_server
 
 import (
 	"bufio"
@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/NimbleMarkets/dbn-go"
+	dbn_live "github.com/NimbleMarkets/dbn-go/live"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -127,10 +128,10 @@ func (f *fakeNow) Advance(d time.Duration) {
 }
 
 // connectClient authenticates, sends the subscriptions, and starts.
-func connectClient(addr *net.TCPAddr, mutate func(*LiveConfig), subs ...SubscriptionRequestMsg) (*LiveClient, *dbn.DbnScanner) {
+func connectClient(addr *net.TCPAddr, mutate func(*dbn_live.LiveConfig), subs ...dbn_live.SubscriptionRequestMsg) (*dbn_live.LiveClient, *dbn.DbnScanner) {
 	GinkgoHelper()
-	cfg := LiveConfig{
-		ApiKey:  strings.Repeat("a", API_KEY_LENGTH),
+	cfg := dbn_live.LiveConfig{
+		ApiKey:  strings.Repeat("a", dbn_live.API_KEY_LENGTH),
 		Dataset: testServerDataset,
 		Gateway: "127.0.0.1",
 		Port:    uint16(addr.Port),
@@ -138,7 +139,7 @@ func connectClient(addr *net.TCPAddr, mutate func(*LiveConfig), subs ...Subscrip
 	if mutate != nil {
 		mutate(&cfg)
 	}
-	client, err := NewLiveClient(cfg)
+	client, err := dbn_live.NewLiveClient(cfg)
 	Expect(err).ToNot(HaveOccurred())
 	DeferCleanup(func() { _ = client.Stop() })
 	_, err = client.Authenticate(cfg.ApiKey)
@@ -150,8 +151,8 @@ func connectClient(addr *net.TCPAddr, mutate func(*LiveConfig), subs ...Subscrip
 	return client, client.GetDbnScanner()
 }
 
-func esh1(schema string) SubscriptionRequestMsg {
-	return SubscriptionRequestMsg{Schema: schema, StypeIn: dbn.SType_RawSymbol, Symbols: []string{"ESH1"}}
+func esh1(schema string) dbn_live.SubscriptionRequestMsg {
+	return dbn_live.SubscriptionRequestMsg{Schema: schema, StypeIn: dbn.SType_RawSymbol, Symbols: []string{"ESH1"}}
 }
 
 // readUntil reads records up to and including the first one matching stop,
@@ -338,7 +339,7 @@ var _ = Describe("Server pacing", func() {
 		addr := startSyntheticServer(ServerConfig{Rate: 1, Clock: ClockSession, AtEnd: AtEndClose,
 			SlowReaderLag: 50 * time.Millisecond, Now: clock.Now},
 			[]uint64{syntheticT0, syntheticT0 + uint64(time.Second)})
-		_, scanner := connectClient(addr, func(c *LiveConfig) { c.SlowReaderBehavior = behavior }, esh1("trades"))
+		_, scanner := connectClient(addr, func(c *dbn_live.LiveConfig) { c.SlowReaderBehavior = behavior }, esh1("trades"))
 		first := readUntil(scanner, 2*time.Second, isData)
 		Expect(recordTsRecv(first[len(first)-1].raw)).To(Equal(syntheticT0))
 		clock.Advance(2 * time.Second)
@@ -406,7 +407,7 @@ var _ = Describe("Server pacing", func() {
 			[]uint64{syntheticT0, syntheticT0 + 1000})
 		addr, stop := startTestServer(ServerConfig{Files: []string{path}, Rate: 0, AtEnd: AtEndClose})
 		DeferCleanup(stop)
-		sub := SubscriptionRequestMsg{Schema: "trades", StypeIn: dbn.SType_RawSymbol, Symbols: []string{"ALL_SYMBOLS"}, ID: 3}
+		sub := dbn_live.SubscriptionRequestMsg{Schema: "trades", StypeIn: dbn.SType_RawSymbol, Symbols: []string{"ALL_SYMBOLS"}, ID: 3}
 		_, scanner := connectClient(addr, nil, sub)
 
 		recs := readUntil(scanner, 2*time.Second, isEndOfReplay)
@@ -439,7 +440,7 @@ var _ = Describe("Server pacing", func() {
 		addr, stop := startTestServer(ServerConfig{Files: []string{path}, Rate: 0, AtEnd: AtEndClose})
 		DeferCleanup(stop)
 
-		all := SubscriptionRequestMsg{Schema: "trades", StypeIn: dbn.SType_RawSymbol, Symbols: []string{"ALL_SYMBOLS"}}
+		all := dbn_live.SubscriptionRequestMsg{Schema: "trades", StypeIn: dbn.SType_RawSymbol, Symbols: []string{"ALL_SYMBOLS"}}
 		_, scanner := connectClient(addr, nil, esh1("trades"), all, esh1("trades"))
 		recs := readRecords(scanner, -1)
 		var ids []uint32
@@ -471,7 +472,7 @@ var _ = Describe("Server pacing", func() {
 
 	It("does not duplicate records when ALL_SYMBOLS overlaps a symbol subscription", func() {
 		addr := startStreamServer(ServerConfig{Rate: 0, AtEnd: AtEndClose})
-		all := SubscriptionRequestMsg{Schema: "mbp-1", StypeIn: dbn.SType_RawSymbol, Symbols: []string{"ALL_SYMBOLS"}}
+		all := dbn_live.SubscriptionRequestMsg{Schema: "mbp-1", StypeIn: dbn.SType_RawSymbol, Symbols: []string{"ALL_SYMBOLS"}}
 		_, scanner := connectClient(addr, nil, esh1("mbp-1"), all, esh1("mbp-1"))
 		recs := readRecords(scanner, -1)
 		Expect(countSystemCode(recs, dbn.SystemCode_SubscriptionAck)).To(Equal(3))
@@ -559,8 +560,8 @@ var _ = Describe("Server pacing", func() {
 		})
 		DeferCleanup(stop)
 
-		sub := SubscriptionRequestMsg{Schema: "trades", StypeIn: dbn.SType_RawSymbol, Symbols: []string{"ALL_SYMBOLS"}}
-		_, scanner := connectClient(addr, func(c *LiveConfig) { c.SlowReaderBehavior = dbn.SlowReaderBehavior_Skip }, sub)
+		sub := dbn_live.SubscriptionRequestMsg{Schema: "trades", StypeIn: dbn.SType_RawSymbol, Symbols: []string{"ALL_SYMBOLS"}}
+		_, scanner := connectClient(addr, func(c *dbn_live.LiveConfig) { c.SlowReaderBehavior = dbn.SlowReaderBehavior_Skip }, sub)
 
 		first := readUntil(scanner, 2*time.Second, isData)
 		for _, rec := range first {
@@ -634,7 +635,7 @@ var _ = Describe("Server pacing", func() {
 		})
 		DeferCleanup(stop)
 
-		subAll := SubscriptionRequestMsg{Schema: "trades", StypeIn: dbn.SType_RawSymbol, Symbols: []string{"ALL_SYMBOLS"}}
+		subAll := dbn_live.SubscriptionRequestMsg{Schema: "trades", StypeIn: dbn.SType_RawSymbol, Symbols: []string{"ALL_SYMBOLS"}}
 		client, scanner := connectClient(addr, nil, subAll)
 
 		// Read the first record (t0, instrument 5482). At this point the second record (t0+1s, 5483)
@@ -643,7 +644,7 @@ var _ = Describe("Server pacing", func() {
 		Expect(binary.LittleEndian.Uint32(first[len(first)-1].raw[4:8])).To(Equal(uint32(5482)))
 
 		// Unsubscribe ESH1 (5482) while NQH1 (5483) remains subscribed via ALL_SYMBOLS.
-		Expect(client.Unsubscribe(UnsubscriptionRequestMsg{
+		Expect(client.Unsubscribe(dbn_live.UnsubscriptionRequestMsg{
 			Schema:  "trades",
 			StypeIn: dbn.SType_RawSymbol,
 			Symbols: []string{"ESH1"},
@@ -671,7 +672,7 @@ var _ = Describe("Server pacing", func() {
 		// Unsubscribe trades using >500 symbols (chunked with is_last=0) plus ALL_SYMBOLS for trades.
 		syms := numberedSymbols(501)
 		syms[500] = "ESH1"
-		Expect(client.Unsubscribe(UnsubscriptionRequestMsg{
+		Expect(client.Unsubscribe(dbn_live.UnsubscriptionRequestMsg{
 			Schema:  "trades",
 			StypeIn: dbn.SType_RawSymbol,
 			Symbols: syms,
@@ -680,7 +681,7 @@ var _ = Describe("Server pacing", func() {
 		Expect(dbn.TrimNullBytes(systemMsgOf(ackRecs[len(ackRecs)-1]).Message[:])).To(Equal("Unsubscribe request for trades data succeeded"))
 
 		// Reject invalid stype_in and non-numeric instrument_id on unsubscribe without dropping the session.
-		Expect(client.Unsubscribe(UnsubscriptionRequestMsg{
+		Expect(client.Unsubscribe(dbn_live.UnsubscriptionRequestMsg{
 			Schema:  "mbp-1",
 			StypeIn: dbn.SType_Continuous,
 			Symbols: []string{"ES.c.0"},
@@ -688,7 +689,7 @@ var _ = Describe("Server pacing", func() {
 		errRecs := readUntil(scanner, 2*time.Second, func(rec streamRecord) bool { return rec.rtype == dbn.RType_Error })
 		Expect(errorMsgOf(errRecs[len(errRecs)-1]).Code).To(Equal(dbn.ErrorCode(dbn.ErrorCode_InvalidSubscription)))
 
-		Expect(client.Unsubscribe(UnsubscriptionRequestMsg{
+		Expect(client.Unsubscribe(dbn_live.UnsubscriptionRequestMsg{
 			Schema:  "mbp-1",
 			StypeIn: dbn.SType_InstrumentId,
 			Symbols: []string{"not-an-id"},
@@ -823,7 +824,7 @@ var _ = Describe("Server pacing", func() {
 		Expect(int(recsNoTsOut[0].raw[0]) * 4).To(Equal(dbn.Mbp0Msg_Size))
 
 		// Client with SendTsOut=true receives Mbp0Msg_Size + 8 bytes with the server's fresh ts_out.
-		_, scWithTsOut := connectClient(addr, func(c *LiveConfig) { c.SendTsOut = true }, esh1("trades"))
+		_, scWithTsOut := connectClient(addr, func(c *dbn_live.LiveConfig) { c.SendTsOut = true }, esh1("trades"))
 		recsWithTsOut := dataRecords(readUntil(scWithTsOut, 2*time.Second, isEndOfReplay))
 		Expect(recsWithTsOut).To(HaveLen(1))
 		Expect(recsWithTsOut[0].raw).To(HaveLen(dbn.Mbp0Msg_Size + 8))
