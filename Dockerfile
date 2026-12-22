@@ -28,9 +28,6 @@ RUN curl -fSL "https://github.com/go-task/task/releases/download/v${TASKFILE_VER
     && dpkg -i /tmp/task_linux.deb \
     && rm /tmp/task_linux.deb
 
-ARG GINKO_VERSION="v2.28.1"
-RUN go install "github.com/onsi/ginkgo/v2/ginkgo@${GINKO_VERSION}"
-
 ADD . /src
 WORKDIR /src
 
@@ -45,8 +42,6 @@ LABEL DBNGO_BUILD_BASE="${DBNGO_BUILD_BASE}"
 LABEL DBNGO_BUILD_TAG="${DBNGO_BUILD_TAG}"
 
 LABEL DBNGO_TARGET_ARCH="${TARGETARCH}"
-
-LABEL GINKO_VERSION="${GINKO_VERSION}"
 
 
 ##################################################################################################
