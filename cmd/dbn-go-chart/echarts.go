@@ -97,9 +97,9 @@ func echartsOption(ctx context.Context, compile compileFunc, doc *flintInput, vo
 // The name of a value axis clears its labels. flint leaves the same gap
 // whatever the labels, so a name ran through prices of four digits or more.
 //
-// Labels of a time axis lie flat. flint stands them on end and keeps room
-// under the axis for that, which ECharts does not need: it drops the labels
-// that would overlap.
+// Labels of a time axis lie flat, with room under the axis for one row of them
+// and the axis name. flint has stood them on end, and keeps more room than that
+// even when it lays them flat. ECharts drops the labels that would overlap.
 func tidyOption(option []byte, w int) []byte {
 	var opt map[string]any
 	if json.Unmarshal(option, &opt) != nil {
@@ -146,7 +146,7 @@ func tidyOption(option []byte, w int) []byte {
 					}
 				}
 			}
-			if name == "xAxis" && axis["type"] == "time" && label != nil && label["rotate"] != float64(0) {
+			if name == "xAxis" && axis["type"] == "time" && label != nil {
 				label["rotate"] = 0
 				axis["nameGap"] = 28
 				// Room for one row of labels and the axis name, as under a
