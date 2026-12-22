@@ -14,8 +14,6 @@ import (
 	"net"
 	"os"
 	"os/signal"
-	"slices"
-	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -224,35 +222,12 @@ func runReplay(config ReplayFlags) error {
 
 ///////////////////////////////////////////////////////////////////////////////
 
-type preparedInput struct {
-	path       string
-	scanner    *dbn.DbnScanner
-	meta       *dbn.Metadata
-	fileOnce   sync.Once
-	fileCloser io.Closer
-	decOnce    sync.Once
-	decCloser  func()
-}
-
-// closeFile closes the underlying file (or stdin) to unblock any pending read
-// before waiting for the ingest goroutine to exit.
-func (p *preparedInput) closeFile() {
-	p.fileOnce.Do(func() {
-		if p.fileCloser != nil {
-			_ = p.fileCloser.Close()
-		}
-	})
-}
-
-// close releases the zstd decoder (if any) and closes the underlying file.
-// Must only be called once the ingest goroutine is no longer reading from scanner.
-func (p *preparedInput) close() {
-	p.decOnce.Do(func() {
-		if p.decCloser != nil {
-			p.decCloser()
-		}
-	})
-	p.closeFile()
+// streamInput is an input of 'stream' whose metadata has been read.
+type streamInput struct {
+	path    string
+	closer  io.Closer
+	scanner *dbn.DbnScanner
+	meta    *dbn.Metadata
 }
 
 func runStream(config StreamFlags) error {
@@ -275,25 +250,13 @@ func runStream(config StreamFlags) error {
 		return fmt.Errorf("failed to create stream server: %w", err)
 	}
 
-	var (
-		inputsMu     sync.Mutex
-		inputs       []*preparedInput
-		shuttingDown atomic.Bool
-		abortOnce    sync.Once
-		abortCh      = make(chan struct{})
-	)
-	abortInputs := func() {
+	// shutDown stops the server, and with it the reading of the inputs. It
+	// leaves the inputs open: a zstd decoder must not be closed while it is
+	// being read, so only the goroutine that reads an input closes it.
+	var shuttingDown atomic.Bool
+	shutDown := func() {
 		shuttingDown.Store(true)
-		abortOnce.Do(func() {
-			close(abortCh)
-		})
 		_ = server.Close()
-		inputsMu.Lock()
-		cur := slices.Clone(inputs)
-		inputsMu.Unlock()
-		for _, in := range cur {
-			in.closeFile()
-		}
 	}
 
 	sigCh := make(chan os.Signal, 1)
@@ -302,7 +265,7 @@ func runStream(config StreamFlags) error {
 	go func() {
 		if sig, ok := <-sigCh; ok {
 			logger.Info("shutting down", "signal", sig.String())
-			abortInputs()
+			shutDown()
 		}
 	}()
 
@@ -322,6 +285,7 @@ func runStream(config StreamFlags) error {
 	ingestDone := make(chan struct{})
 	go func() {
 		defer close(ingestDone)
+		var inputs []streamInput
 		for _, path := range config.Files {
 			if shuttingDown.Load() {
 				return
@@ -330,52 +294,29 @@ func runStream(config StreamFlags) error {
 			if err != nil {
 				if !shuttingDown.Load() {
 					ingestErrCh <- fmt.Errorf("%s: %w", path, err)
-					abortInputs()
+					shutDown()
 				}
 				return
 			}
-			fileCloser := closer
-			if fileCloser == nil && path == "-" {
-				fileCloser = os.Stdin
-			}
-			in := &preparedInput{
-				path:       path,
-				fileCloser: fileCloser,
-			}
-			if zr, ok := reader.(interface{ Close() }); ok {
-				in.decCloser = zr.Close
-			}
-			inputsMu.Lock()
-			inputs = append(inputs, in)
-			inputsMu.Unlock()
-
 			scanner, meta, err := server.PrepareReader(reader)
 			if err != nil {
-				in.close()
+				_ = closer.Close()
 				if !shuttingDown.Load() {
 					ingestErrCh <- fmt.Errorf("%s: %w", path, err)
-					abortInputs()
+					shutDown()
 				}
 				return
 			}
-			in.scanner = scanner
-			in.meta = meta
+			inputs = append(inputs, streamInput{path: path, closer: closer, scanner: scanner, meta: meta})
 		}
 
-		inputsMu.Lock()
-		prepared := slices.Clone(inputs)
-		inputsMu.Unlock()
-		for _, in := range prepared {
+		for _, in := range inputs {
 			if shuttingDown.Load() {
-				in.close()
-				continue
+				return
 			}
 			err := server.StreamScanner(in.scanner, in.meta)
-			in.close()
-			if shuttingDown.Load() {
-				continue
-			}
-			if err != nil && err != io.EOF {
+			_ = in.closer.Close()
+			if err != nil && err != io.EOF && !shuttingDown.Load() {
 				logger.Error("stream input error", "path", in.path, "error", err)
 			}
 		}
@@ -386,9 +327,9 @@ func runStream(config StreamFlags) error {
 
 	serveErr := server.Serve(listener)
 
-	abortInputs()
-	// Closing os.Stdin on Unix does not interrupt a blocking Read syscall already
-	// in progress on a quiet pipe, so bound the shutdown wait.
+	shutDown()
+	// The ingest goroutine stops at the next record. If it is waiting for one,
+	// on a quiet pipe or terminal, nothing here can wake it: do not wait long.
 	select {
 	case <-ingestDone:
 	case <-time.After(100 * time.Millisecond):
