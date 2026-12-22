@@ -10,7 +10,7 @@ Key capabilities:
 - DBN file reading/writing (binary and JSON formats)
 - Historical API client (`hist/`)
 - Live API client and replay server (`live/`)
-- CLI tools for file processing, charts, API interaction, a local Live gateway, a TUI, docs scraping, and two MCP servers
+- CLI tools for file processing, charts, API interaction, a local Live gateway, a TUI, and two MCP servers
 
 ## Project Structure
 
@@ -29,7 +29,6 @@ Key capabilities:
 │   ├── dbn-go-live-server/ # Local Live gateway replaying DBN files
 │   ├── dbn-go-mcp-data/    # MCP server with data download and a DuckDB cache (separate module, needs CGO)
 │   ├── dbn-go-mcp-meta/    # Metadata-only MCP server (no billing)
-│   ├── dbn-go-slurp-docs/  # Databento docs scraper (separate module)
 │   ├── dbn-go-tui/         # Terminal UI for Databento account
 │   └── dbn-go-wasm-bench/  # Dev-only: browser decode benchmark (not released)
 ├── internal/               # Internal packages
@@ -64,7 +63,7 @@ go build ./...
 go test ./...
 ```
 
-`./...` covers the root module only. `cmd/dbn-go-chart`, `cmd/dbn-go-mcp-data`, and `cmd/dbn-go-slurp-docs` are separate modules with their own `go.mod`; build and test one with `-C`, such as `go -C ./cmd/dbn-go-chart test ./...`.
+`./...` covers the root module only. `cmd/dbn-go-chart` and `cmd/dbn-go-mcp-data` are separate modules with their own `go.mod`; build and test one with `-C`, such as `go -C ./cmd/dbn-go-chart test ./...`.
 
 ## Testing
 
@@ -228,7 +227,7 @@ In the separate modules (see each one's `go.mod`):
 ## Release Process
 
 Uses **GoReleaser** (`.goreleaser.yaml`):
-- Builds eight pure-Go CLI binaries for Linux/macOS/Windows, on amd64 and arm64: every command in `cmd/` except `dbn-go-mcp-data` and the dev-only `dbn-go-wasm-bench`
+- Builds seven pure-Go CLI binaries for Linux/macOS/Windows, on amd64 and arm64: every command in `cmd/` except `dbn-go-mcp-data` and the dev-only `dbn-go-wasm-bench`
 - Builds `dbn-go-mcp-data` with CGO for Linux and macOS only
 - Publishes to GitHub Releases
 - Updates Homebrew tap (NimbleMarkets/homebrew-tap): a formula for the pure-Go tools and a cask for `dbn-go-mcp-data`

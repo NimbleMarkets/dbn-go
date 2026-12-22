@@ -8,7 +8,6 @@ It includes:
  * [`dbn-go-hist`](#dbn-go-hist): a CLI to use the Historical API
  * [`dbn-go-live`](#dbn-go-live): a simple Live API feed handler
  * [`dbn-go-live-server`](#dbn-go-live-server): a local Live API server that replays DBN files
- * [`dbn-go-slurp-docs`](#dbn-go-slurp-docs): a tool to scrape Databento docs for offline use
  * [`dbn-go-tui`](#dbn-go-tui): a TUI for your Databento account
 
 
@@ -36,7 +35,7 @@ These tools are available as:
 
  * Built-from-source to the `./bin` folder with the command `task go-build` (install [Taskfile](https://taskfile.dev)).  
 
- * `go install` for the tools in the root module, e.g. `go install github.com/NimbleMarkets/dbn-go/cmd/dbn-go-hist@latest`.  `dbn-go-chart`, `dbn-go-mcp-data` and `dbn-go-slurp-docs` are separate Go modules and cannot be installed with `go install`; use the release binaries, Homebrew, or build from source.
+ * `go install` for the tools in the root module, e.g. `go install github.com/NimbleMarkets/dbn-go/cmd/dbn-go-hist@latest`.  `dbn-go-chart` and `dbn-go-mcp-data` are separate Go modules and cannot be installed with `go install`; use the release binaries, Homebrew, or build from source.
 
 ----
 
@@ -404,99 +403,6 @@ $ dbn-go-live -g 127.0.0.1 -p 13999 -d GLBX.MDP3 -s mbp-1 -o out.dbn ESH1
 You can see this exercised in [this script file](../tests/exercise_dbn-go-live-server.sh).
 
 The server listens on `127.0.0.1` by default.  Inside a Docker container, listen on all interfaces with `--listen 0.0.0.0:13000` so that clients outside the container can reach it.
-
-----
-
-## `dbn-go-slurp-docs`
-
-`dbn-go-slurp-docs` is a tool to scrape the Databento documentation website and generate a coding-agent-focused documentation corpus. It uses Chrome/Chromium to fetch pages and extract content including code examples in multiple languages (Python, Rust, C++, C).
-
-```
-$ dbn-go-slurp-docs --help
-
-Usage of dbn-go-slurp-docs:
-  -delay duration
-        Base delay between requests (default 3s)
-  -fetch
-        Fetch page content (requires Chrome)
-  -generate-sitemap
-        Generate sitemap from Databento docs (requires Chrome)
-  -no-resume
-        Don't resume from previous run
-  -output string
-        Output directory for documentation corpus (default "docs-databento")
-  -v    Verbose logging
-  -version
-        Show version
-```
-
-### Usage
-
-The tool works in two phases:
-
-**1. Generate the sitemap** (requires Chrome):
-```sh
-dbn-go-slurp-docs -generate-sitemap docs-databento
-```
-
-**2. Fetch and process documentation** (requires Chrome):
-```sh
-dbn-go-slurp-docs -fetch docs-databento
-```
-
-Or combine both steps:
-```sh
-dbn-go-slurp-docs -generate-sitemap -fetch docs-databento
-```
-
-### Output Structure
-
-The tool creates a structured documentation corpus:
-
-```
-docs-databento/
-├── README.md                    # Root index with all sections
-├── databento-docs-sitemap.xml.gz # Compressed sitemap
-├── .slurp-progress.json         # Progress tracking for resume
-├── schemas-and-data-formats/
-│   ├── index.md                 # Section index
-│   ├── ohlcv.md                 # Individual page summaries
-│   └── mbo.md
-├── api-reference-historical/
-│   ├── index.md
-│   └── ...
-└── ...
-```
-
-Each page summary includes:
-- **Overview**: Brief description of the topic
-- **Contents**: Table of contents from headings
-- **Code Examples**: Organized by language (Python, Rust, C++, C, HTTP)
-- **Key Concepts**: Important terminology
-- **Developer Notes**: Usage patterns and integration points
-
-### Resume Support
-
-The tool supports resumable fetching. If interrupted, run again with the same output directory to continue where it left off:
-
-```sh
-dbn-go-slurp-docs -fetch docs-databento          # Interrupted
-dbn-go-slurp-docs -fetch docs-databento          # Resumes automatically
-```
-
-Use `-no-resume` to start fresh:
-```sh
-dbn-go-slurp-docs -fetch -no-resume docs-databento
-```
-
-### Chrome Path
-
-The tool auto-detects Chrome/Chromium on macOS and Linux. To specify a custom path:
-
-```sh
-export CHROME_PATH=/path/to/chrome
-dbn-go-slurp-docs -fetch docs-databento
-```
 
 ----
 

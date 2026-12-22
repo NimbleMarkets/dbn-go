@@ -32,6 +32,7 @@ This release is about playing recorded market data back: to Live clients, to a p
  * **Statistics without a quantity.** A statistic read from a DBN version 1 or 2 file that has no quantity now has `StatMsgV3_UNDEF_STAT_QUANTITY` (9223372036854775807) as its `Quantity`, where it had 2147483647. Code that tests an upgraded quantity against 2147483647 should test against the constant.
  * **MCP schemas.** `fetch_range` of `dbn-go-mcp-data` now downloads every schema. It used to refuse `mbo`, `definition`, `ohlcv-eod`, `tcbbo`, `cbbo-1s` and `cbbo-1m`, for want of a Parquet converter. The spending limits apply to them as to any schema. If you counted on the server never downloading order book data, start it with `--deny '*/mbo'`; see [Allowing and Denying Datasets and Schemas](cmd/dbn-go-mcp-data/README.md#allowing-and-denying-datasets-and-schemas).
  * **MCP cache.** The first time the new `dbn-go-mcp-data` starts, it rebuilds its cached Parquet files in the new layout from the DBN it kept beside them. Nothing is downloaded or billed. The views then list `ts_recv` first and `symbol` last, and a query that finds records with no symbol by `symbol = ''` needs `symbol IS NULL`. The cache writes every file with the columns of DBN version 3, so statistics `quantity` stays 64-bit there, and a missing quantity is 9223372036854775807 whatever version the file was downloaded in. Entries cached by v0.11.0 have no DBN to rebuild from and keep their old layout.
+ * **`dbn-go-slurp-docs` is gone.** The releases, the Homebrew formula and the Docker images no longer include the tool that scraped Databento's documentation site. If you use it, keep the v0.12.0 binary or build it from that tag.
 
 ### Details
 
@@ -83,7 +84,7 @@ This release is about playing recorded market data back: to Live clients, to a p
  * The documentation site is built with Hugo 0.172.2 and version 0.16.0 of its theme, hugo-book. It was held at Hugo 0.169.0, the last that could compile the older theme's Sass; the newer theme is plain CSS.
  * The installation tabs of the two MCP pages on the documentation site show their file paths as code. The text inside a tab was not read as Markdown, so the paths appeared between literal backticks.
  * Fix the header of a statistic or instrument definition upgraded from an older DBN version. `DecodeStatMsg`, `DecodeInstrumentDefMsg` and `Visit` returned the version 3 record with the length of the layout it was read from, so encoding it gave a record whose header disagreed with its size. The header now carries the version 3 length, as upgraded error, system and symbol mapping records already did.
- * Update Go dependencies, including `mcp-go` v1.10.0, which fixes several faults in its SSE server, `duckdb-go/v2` v2.20001.0 (DuckDB 2.0.1) with `ntduckbox` v0.4.0, `arrow-go/v18` v18.9.0, `klauspost/compress` v1.21.0, `bubbletea` v2.4.1 and `lipgloss` v2.1.1. `dbn-go-slurp-docs` updates `github.com/gobwas/ws` to v1.6.1 for [GO-2026-7150](https://pkg.go.dev/vuln/GO-2026-7150), which its code does not reach. `dbn-go-chart` moves to `flint-ntcharts` v0.4.1, and its web page to the matching `ntshim` v0.7.1.
+ * Update Go dependencies, including `mcp-go` v1.10.0, which fixes several faults in its SSE server, `duckdb-go/v2` v2.20001.0 (DuckDB 2.0.1) with `ntduckbox` v0.4.0, `arrow-go/v18` v18.9.0, `klauspost/compress` v1.21.0, `bubbletea` v2.4.1 and `lipgloss` v2.1.1. `dbn-go-chart` moves to `flint-ntcharts` v0.4.1, and its web page to the matching `ntshim` v0.7.1.
 
 ## v0.12.0 (2026-11-30)
 
@@ -339,7 +340,7 @@ Note that this transitions was made via type aliases for use with the `DbnScanne
 
 ## v0.7.0 (2026-02-10)
 
- * Add `dbn-go-slurp-docs` for [docs for LLMs](./cmd/README.md#dbn-go-slurp-docs)
+ * Add `dbn-go-slurp-docs` for [docs for LLMs](https://github.com/NimbleMarkets/dbn-go/blob/v0.12.0/cmd/README.md#dbn-go-slurp-docs)
  * Add `Publisher`, `Dataset`, and `Venue` types
  * Add `SystemCode` and `ErrorCode` enums.
    * `SystemMsg` and `ErrorMsg` use them now instead of raw values

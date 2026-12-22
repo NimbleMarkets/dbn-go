@@ -55,7 +55,7 @@ tasks:
   clean:
     desc: 'Clean all'
     cmds:
-      - rm -f bin/dbn-go-file bin/dbn-go-hist bin/dbn-go-live bin/dbn-go-live-server bin/dbn-go-mcp-meta bin/dbn-go-mcp-data bin/dbn-go-tui bin/dbn-go-slurp-docs bin/dbn-go-chart
+      - rm -f bin/dbn-go-file bin/dbn-go-hist bin/dbn-go-live bin/dbn-go-live-server bin/dbn-go-mcp-meta bin/dbn-go-mcp-data bin/dbn-go-tui bin/dbn-go-chart
       - rm -rf bin/dbn-go-wasm-bench bin/wasm-bench bin/wasm-bench-tinygo bin/chart-web
 
   docker-build:
@@ -73,7 +73,6 @@ tasks:
     cmds:
       - go mod tidy
       - go -C ./cmd/dbn-go-mcp-data mod tidy
-      - go -C ./cmd/dbn-go-slurp-docs mod tidy
       - go -C ./cmd/dbn-go-chart mod tidy
     sources:
       - ./*.go
@@ -89,7 +88,6 @@ tasks:
     cmds:
       - go mod tidy -diff
       - go -C ./cmd/dbn-go-mcp-data mod tidy -diff
-      - go -C ./cmd/dbn-go-slurp-docs mod tidy -diff
       - go -C ./cmd/dbn-go-chart mod tidy -diff
 
   go-verify:
@@ -97,7 +95,6 @@ tasks:
     cmds:
       - go mod verify
       - go -C ./cmd/dbn-go-mcp-data mod verify
-      - go -C ./cmd/dbn-go-slurp-docs mod verify
       - go -C ./cmd/dbn-go-chart mod verify
 
   fmt:
@@ -115,7 +112,6 @@ tasks:
     cmds:
       - go vet -mod=readonly ./...
       - go -C ./cmd/dbn-go-mcp-data vet -mod=readonly ./...
-      - go -C ./cmd/dbn-go-slurp-docs vet -mod=readonly ./...
       - go -C ./cmd/dbn-go-chart vet -mod=readonly ./...
 
   test-race:
@@ -133,9 +129,7 @@ tasks:
     cmds:
       - go build -mod=readonly -o /dev/null ./...
       - go vet -mod=readonly ./...
-      - go -C ./cmd/dbn-go-slurp-docs build -mod=readonly -o /dev/null ./...
       - go -C ./cmd/dbn-go-chart build -mod=readonly -o /dev/null ./...
-      - go -C ./cmd/dbn-go-slurp-docs vet -mod=readonly ./...
       - go -C ./cmd/dbn-go-chart vet -mod=readonly ./...
 
   cross-wasm:
@@ -223,7 +217,6 @@ tasks:
     cmds:
       - go run honnef.co/go/tools/cmd/staticcheck@latest ./...
       - cd ./cmd/dbn-go-mcp-data && go run honnef.co/go/tools/cmd/staticcheck@latest ./...
-      - cd ./cmd/dbn-go-slurp-docs && go run honnef.co/go/tools/cmd/staticcheck@latest ./...
       - cd ./cmd/dbn-go-chart && go run honnef.co/go/tools/cmd/staticcheck@latest ./...
 
   vulncheck:
@@ -231,7 +224,6 @@ tasks:
     cmds:
       - go run golang.org/x/vuln/cmd/govulncheck@latest ./...
       - cd ./cmd/dbn-go-mcp-data && go run golang.org/x/vuln/cmd/govulncheck@latest ./...
-      - cd ./cmd/dbn-go-slurp-docs && go run golang.org/x/vuln/cmd/govulncheck@latest ./...
       - cd ./cmd/dbn-go-chart && go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
   ci:
@@ -280,7 +272,6 @@ tasks:
       - build-dbn-go-mcp-meta
       - build-dbn-go-mcp-data
       - build-dbn-go-tui
-      - build-dbn-go-slurp-docs
       - build-dbn-go-chart
 
   build-dbn-go-file:
@@ -448,22 +439,6 @@ tasks:
       - bin/dbn-go-tui
     cmds:
       - go build -o bin/dbn-go-tui ./cmd/dbn-go-tui
-
-  build-dbn-go-slurp-docs:
-    desc: 'Build dbn-go-slurp-docs'
-    deps: [go-tidy]
-    sources:
-      # A module file changes what is built without a .go file changing.
-      - go.mod
-      - go.sum
-      - cmd/dbn-go-slurp-docs/go.mod
-      - cmd/dbn-go-slurp-docs/go.sum
-      - cmd/dbn-go-slurp-docs/*.go
-      - internal/version/*.go
-    generates:
-      - bin/dbn-go-slurp-docs
-    cmds:
-      - go -C ./cmd/dbn-go-slurp-docs build -o ../../bin/dbn-go-slurp-docs .
 
   build-dbn-go-chart:
     desc: 'Build dbn-go-chart'
@@ -672,45 +647,6 @@ tasks:
     cmds:
       - rm -rf public
       - hugo --minify
-
-###############################################################################
-
-  docs:databento:init:
-    desc: 'Generate docs-databento directory structure (requires Chrome to generate sitemap)'
-    deps: [build-dbn-go-slurp-docs]
-    cmds:
-      - ./bin/dbn-go-slurp-docs -generate-sitemap docs-databento
-      - ./bin/dbn-go-slurp-docs docs-databento
-
-  docs:databento:fetch:
-    desc: 'Fetch all docs content with Chrome (slow, ~15 minutes)'
-    deps: [build-dbn-go-slurp-docs]
-    cmds:
-      - ./bin/dbn-go-slurp-docs -generate-sitemap -fetch docs-databento
-
-  docs:databento:fetch-fast:
-    desc: 'Fetch docs with shorter delays (may hit rate limits)'
-    deps: [build-dbn-go-slurp-docs]
-    cmds:
-      - ./bin/dbn-go-slurp-docs -generate-sitemap -fetch -delay=1s -v docs-databento
-
-  docs:databento:resume:
-    desc: 'Resume fetching docs from where it left off'
-    deps: [build-dbn-go-slurp-docs]
-    cmds:
-      - ./bin/dbn-go-slurp-docs -fetch docs-databento
-
-  docs:databento:reset:
-    desc: 'Reset docs-databento and start fresh (regenerates sitemap)'
-    deps: [build-dbn-go-slurp-docs]
-    cmds:
-      - rm -rf docs-databento
-      - ./bin/dbn-go-slurp-docs -generate-sitemap -fetch -no-resume docs-databento
-
-  docs:databento:clean:
-    desc: 'Removes docs-databento'
-    cmds:
-      - rm -rf docs-databento
 
   ###############################################################################
   # Release

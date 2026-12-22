@@ -12,7 +12,6 @@ dist/
 
 # Generated Documentation
 /docs/man
-docs-databento/
 
 # Downloaded market data, which is licensed and must not be committed
 /downloads/
