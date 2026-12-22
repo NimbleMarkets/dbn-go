@@ -9,6 +9,7 @@ import (
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	dbn_hist "github.com/NimbleMarkets/dbn-go/hist"
 )
 
 type Config struct {
@@ -16,7 +17,14 @@ type Config struct {
 	MaxActiveDownloads int // note that default would be 0, which is no downloads
 }
 
+// Run shows the TUI until the user quits.
+//
+// It drops the warnings that the Historical API sends with its responses. They
+// are logged to stderr unless they are handled, and a log line would be written
+// across the screen.
 func Run(config Config) error {
+	dbn_hist.SetWarningHandler(nil)
+
 	model := NewAppModel(config)
 	p := tea.NewProgram(model)
 	_, err := p.Run()
