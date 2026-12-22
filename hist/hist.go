@@ -147,28 +147,22 @@ func databentoPostFormStream(urlStr string, apiKey string, form url.Values, acce
 // databentoPostFormRequest posts the form and returns the body of a response
 // that served data. What the API said besides goes to the warning handler.
 func databentoPostFormRequest(urlStr string, apiKey string, form url.Values, accept string) ([]byte, error) {
-	body, info, err := databentoPostForm(urlStr, apiKey, form, accept)
-	reportResponseInfo(urlStr, info)
-	return body, err
-}
-
-// databentoPostForm is databentoPostFormRequest, returning what the API said
-// in place of reporting it.
-func databentoPostForm(urlStr string, apiKey string, form url.Values, accept string) ([]byte, ResponseInfo, error) {
 	apiUrl, err := url.Parse(urlStr)
 	if err != nil {
-		return nil, ResponseInfo{}, err
+		return nil, err
 	}
 
 	formBody := strings.NewReader(form.Encode())
 	req, err := http.NewRequest("POST", apiUrl.String(), formBody)
 	if err != nil {
-		return nil, ResponseInfo{}, err
+		return nil, err
 	}
 
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	if accept != "" {
 		req.Header.Set("Accept", accept)
 	}
-	return databentoDo(req, apiKey)
+	body, info, err := databentoDo(req, apiKey)
+	reportResponseInfo(apiUrl.String(), info)
+	return body, err
 }

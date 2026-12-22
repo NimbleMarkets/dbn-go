@@ -7,7 +7,22 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+
+	dbn_hist "github.com/NimbleMarkets/dbn-go/hist"
 )
+
+// downloadRange writes what download fetches to path, as streamRangeTo does,
+// and logs what the API said of the request: that the data is only part of
+// what was asked, and its warnings.
+func downloadRange(path string, stdout io.Writer, download func(w io.Writer) (int64, dbn_hist.ResponseInfo, error)) error {
+	var said dbn_hist.ResponseInfo
+	err := streamRangeTo(path, stdout, func(w io.Writer) (err error) {
+		_, said, err = download(w)
+		return err
+	})
+	dbn_hist.LogWarnings("https://hist.databento.com/v0/timeseries.get_range", said)
+	return err
+}
 
 // streamRangeTo writes what fetch produces to the file at path, or to stdout
 // when path is "-". fetch writes the response to the writer it is given as the

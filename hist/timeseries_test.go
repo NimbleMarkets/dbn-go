@@ -59,7 +59,7 @@ func TestGetRangeToWriterStreamsTheBody(t *testing.T) {
 	})
 
 	var out bytes.Buffer
-	n, err := GetRangeToWriter(testKey, rangeParams(), &out)
+	n, _, err := GetRangeToWriter(testKey, rangeParams(), &out)
 	if err != nil {
 		t.Fatalf("GetRangeToWriter: %v", err)
 	}
@@ -88,7 +88,7 @@ func TestGetRangeToWriterReportsAnAPIErrorAndWritesNothing(t *testing.T) {
 		_, _ = w.Write([]byte(`{"detail": {"case": "symbology_invalid_request", "message": "None of the symbols could be resolved"}}`))
 	})
 	var out bytes.Buffer
-	n, err := GetRangeToWriter(testKey, rangeParams(), &out)
+	n, _, err := GetRangeToWriter(testKey, rangeParams(), &out)
 	if err == nil {
 		t.Fatal("no error for HTTP 422")
 	}
@@ -110,7 +110,7 @@ func TestGetRangeToWriterBoundsAnErrorBody(t *testing.T) {
 		w.WriteHeader(http.StatusInternalServerError)
 		_, _ = w.Write(bytes.Repeat([]byte("x"), 1<<20))
 	})
-	_, err := GetRangeToWriter(testKey, rangeParams(), &bytes.Buffer{})
+	_, _, err := GetRangeToWriter(testKey, rangeParams(), &bytes.Buffer{})
 	if err == nil {
 		t.Fatal("no error for HTTP 500")
 	}
@@ -126,7 +126,7 @@ func TestGetRangeToWriterReportsABodyCutShort(t *testing.T) {
 		// Returning now closes the connection before the 1000 bytes promised.
 	})
 	var out bytes.Buffer
-	if _, err := GetRangeToWriter(testKey, rangeParams(), &out); err == nil {
+	if _, _, err := GetRangeToWriter(testKey, rangeParams(), &out); err == nil {
 		t.Fatalf("no error for a body cut short after %d bytes", out.Len())
 	}
 }
@@ -152,7 +152,7 @@ func TestGetRangeToWriterReturnsTheWritersError(t *testing.T) {
 		_, _ = w.Write(bytes.Repeat([]byte("x"), 1<<20))
 	})
 	diskFull := errors.New("disk full")
-	n, err := GetRangeToWriter(testKey, rangeParams(), &failingWriter{room: 1000, err: diskFull})
+	n, _, err := GetRangeToWriter(testKey, rangeParams(), &failingWriter{room: 1000, err: diskFull})
 	if !errors.Is(err, diskFull) {
 		t.Fatalf("got error %v, want %v", err, diskFull)
 	}
@@ -166,7 +166,7 @@ func TestGetRangeToWriterChecksParamsBeforeAnyRequest(t *testing.T) {
 	serveGetRange(t, func(w http.ResponseWriter, r *http.Request) { called = true })
 	params := rangeParams()
 	params.Dataset = ""
-	if _, err := GetRangeToWriter(testKey, params, &bytes.Buffer{}); err == nil {
+	if _, _, err := GetRangeToWriter(testKey, params, &bytes.Buffer{}); err == nil {
 		t.Fatal("no error for a missing dataset")
 	}
 	if called {

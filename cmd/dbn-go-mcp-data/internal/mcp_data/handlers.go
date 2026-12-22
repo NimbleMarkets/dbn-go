@@ -359,7 +359,7 @@ func (s *Server) fetchRangeHandler(ctx context.Context, request mcp.CallToolRequ
 		}
 		want.Cost = cost
 		return s.storeRange(p, viewName, parquetPath, symbolsStr, want, force, func(w io.Writer) (dbn_hist.ResponseInfo, error) {
-			_, info, err := dbn_hist.GetRangeToWriterWithInfo(s.GetApiKey(), jobParams, w)
+			_, info, err := dbn_hist.GetRangeToWriter(s.GetApiKey(), jobParams, w)
 			return info, err
 		})
 	})

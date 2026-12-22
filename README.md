@@ -234,16 +234,16 @@ The source for `dbn-go-hist` illustrates [using this `dbn_hist` module](./cmd/db
 
 `GetRange` returns a whole response in memory. For one too large for that, such as a day of MBO, `GetRangeToWriter` copies the response to an `io.Writer` as it arrives.
 
-The API serves what it can. When that is only part of what was asked, such as a date range that begins before a symbol first traded, the call succeeds with the data there is, and the API says what is missing in a warning. `GetRangeWithInfo` and `GetRangeToWriterWithInfo` return that with the data, as a `ResponseInfo`:
+The API serves what it can. When that is only part of what was asked, such as a date range that begins before a symbol first traded, the call succeeds with the data there is, and the API says what is missing in a warning. `GetRangeToWriter` returns that as a `ResponseInfo`, which is worth checking:
 
 ```
-n, info, err := dbn_hist.GetRangeToWriterWithInfo(databentoApiKey, params, file)
+n, info, err := dbn_hist.GetRangeToWriter(databentoApiKey, params, file)
 if err == nil && info.Partial {
     fmt.Println("only part of the range was served:", info.Warnings)
 }
 ```
 
-The other functions log the API's warnings with `slog`. `SetWarningHandler` sends them somewhere else, or nowhere.
+`GetRange` and the other functions log the API's warnings with `slog`. `SetWarningHandler` sends them somewhere else, or nowhere.
 
 
 ## Replay

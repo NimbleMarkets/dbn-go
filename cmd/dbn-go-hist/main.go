@@ -703,9 +703,8 @@ var getRangeCmd = &cobra.Command{
 
 		// The response is streamed to the output as it arrives, and an
 		// output file is replaced only once the whole of it is there.
-		err := streamRangeTo(outputFile, os.Stdout, func(w io.Writer) error {
-			_, err := dbn_hist.GetRangeToWriter(apiKey, jobParams, w)
-			return err
+		err := downloadRange(outputFile, os.Stdout, func(w io.Writer) (int64, dbn_hist.ResponseInfo, error) {
+			return dbn_hist.GetRangeToWriter(apiKey, jobParams, w)
 		})
 		requireNoErrorMsg(err, "error getting range:")
 	},

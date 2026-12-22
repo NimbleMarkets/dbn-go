@@ -61,7 +61,7 @@ func TestPartialContentIsASuccess(t *testing.T) {
 		serveGetRange(t, servePartial(body, header))
 
 		var out bytes.Buffer
-		n, err := GetRangeToWriter(testKey, rangeParams(), &out)
+		n, _, err := GetRangeToWriter(testKey, rangeParams(), &out)
 		if err != nil {
 			t.Fatalf("GetRangeToWriter (X-Warning %q): %v", header, err)
 		}
@@ -101,7 +101,7 @@ func TestOtherStatusesAreStillErrors(t *testing.T) {
 		}
 		serveGetRange(t, handler)
 		var out bytes.Buffer
-		if n, err := GetRangeToWriter(testKey, rangeParams(), &out); err == nil || n != 0 || out.Len() != 0 {
+		if n, _, err := GetRangeToWriter(testKey, rangeParams(), &out); err == nil || n != 0 || out.Len() != 0 {
 			t.Errorf("HTTP %d: GetRangeToWriter wrote %d bytes, error %v", status, out.Len(), err)
 		}
 		if got, err := GetRange(testKey, rangeParams()); err == nil || got != nil {
@@ -116,7 +116,7 @@ func TestOtherStatusesAreStillErrors(t *testing.T) {
 }
 
 // A caller can learn from the call itself that the data is partial, and why.
-func TestGetRangeWithInfoSaysWhatTheAPISaid(t *testing.T) {
+func TestGetRangeToWriterSaysWhatTheAPISaid(t *testing.T) {
 	const body = "DBN bytes"
 	tests := []struct {
 		name   string
@@ -147,37 +147,29 @@ func TestGetRangeWithInfoSaysWhatTheAPISaid(t *testing.T) {
 		})
 
 		var out bytes.Buffer
-		n, info, err := GetRangeToWriterWithInfo(testKey, rangeParams(), &out)
+		n, info, err := GetRangeToWriter(testKey, rangeParams(), &out)
 		if err != nil || n != int64(len(body)) || out.String() != body {
-			t.Errorf("%s: GetRangeToWriterWithInfo wrote %q, error %v", tt.name, out.String(), err)
+			t.Errorf("%s: GetRangeToWriter wrote %q, error %v", tt.name, out.String(), err)
 		}
 		if !reflect.DeepEqual(info, tt.want) {
-			t.Errorf("%s: GetRangeToWriterWithInfo said %+v, want %+v", tt.name, info, tt.want)
-		}
-
-		got, info, err := GetRangeWithInfo(testKey, rangeParams())
-		if err != nil || string(got) != body {
-			t.Errorf("%s: GetRangeWithInfo gave %q, error %v", tt.name, got, err)
-		}
-		if !reflect.DeepEqual(info, tt.want) {
-			t.Errorf("%s: GetRangeWithInfo said %+v, want %+v", tt.name, info, tt.want)
+			t.Errorf("%s: GetRangeToWriter said %+v, want %+v", tt.name, info, tt.want)
 		}
 
 		if len(told.infos) != 0 {
-			t.Errorf("%s: the warning handler was told %+v, of calls that returned it themselves", tt.name, told.infos)
+			t.Errorf("%s: the warning handler was told %+v, of a call that returned it itself", tt.name, told.infos)
 		}
 	}
 }
 
 // An error response can carry warnings too, and they come back with the error.
-func TestGetRangeWithInfoKeepsTheWarningsOfAnError(t *testing.T) {
+func TestGetRangeToWriterKeepsTheWarningsOfAnError(t *testing.T) {
 	serveGetRange(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Warning", partialWarningHeader)
 		w.WriteHeader(http.StatusUnprocessableEntity)
 		_, _ = w.Write([]byte("why it failed"))
 	})
 	var out bytes.Buffer
-	n, info, err := GetRangeToWriterWithInfo(testKey, rangeParams(), &out)
+	n, info, err := GetRangeToWriter(testKey, rangeParams(), &out)
 	if err == nil || n != 0 || out.Len() != 0 {
 		t.Fatalf("wrote %d bytes, error %v", out.Len(), err)
 	}
@@ -197,10 +189,6 @@ func TestWarningHandlerIsToldByFunctionsThatCannotReturnIt(t *testing.T) {
 	calls := map[string]func() (string, error){
 		"GetRange": func() (string, error) {
 			_, err := GetRange(testKey, rangeParams())
-			return timeseriesGetRangeURL, err
-		},
-		"GetRangeToWriter": func() (string, error) {
-			_, err := GetRangeToWriter(testKey, rangeParams(), &bytes.Buffer{})
 			return timeseriesGetRangeURL, err
 		},
 		"a GET request": func() (string, error) {
