@@ -5,3 +5,7 @@ bin
 
 # exclude task cache
 .task
+
+# exclude downloaded market data and local agent worktrees
+downloads
+.claude
