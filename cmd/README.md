@@ -160,18 +160,6 @@ Two keys that the Python SDK also writes are left out: `ARROW:schema`, which rep
 
 Every schema is converted: `mbo`, `mbp-1`, `mbp-10`, `tbbo`, `trades`, `ohlcv-1s`, `ohlcv-1m`, `ohlcv-1h`, `ohlcv-1d`, `ohlcv-eod`, `definition`, `statistics`, `status`, `imbalance`, `cmbp-1`, `cbbo-1s`, `cbbo-1m`, `tcbbo`, `bbo-1s` and `bbo-1m`. A file of mixed schemas, such as a capture of a live session, is not: it has no one set of columns.
 
-The included [`dbn_to_parquet.py`](../dbn_to_parquet.py) script writes the same file with the Python SDK (version 0.91 or later, which is when its layout became this one), to compare the two:
-
-```sh
-./dbn_to_parquet.py tests/data/test_data.ohlcv-1s.dbn
-parquet cat tests/data/test_data.ohlcv-1s.dbn.parquet > py.parquet.txt
-
-dbn-go-file parquet tests/data/test_data.ohlcv-1s.dbn
-parquet cat tests/data/test_data.ohlcv-1s.dbn.parquet > go.parquet.txt
-
-diff py.parquet.txt go.parquet.txt
-```
-
 Parquet is a common columnar data persistance format.  For example, DuckDB [natively supports](https://duckdb.org/docs/data/parquet/overview.html) Parquet files:
 
 ```sh

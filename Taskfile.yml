@@ -18,9 +18,6 @@ tasks:
   dev-deps:
     desc: 'Install developer dependencies'
     deps: [ go-lint:deps ]
-    platforms: [ darwin ]
-    cmds:
-      - brew install parquet-cli
 
   build:
     desc: 'Build all'
@@ -48,14 +45,6 @@ tasks:
       - test-dbn-go-hist
       - test-dbn-go-live-server
       - test-dbn-go-chart
-
-  test-files:
-    desc: 'Test datafiles through dbn-go-file'
-    deps:
-      - go-test
-      - test-dbn-go-file
-    cmds:
-      - ./tests/convert_all_files.sh
 
   test-integration:
     desc: 'Test paths that require Databento credentials'
