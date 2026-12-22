@@ -31,9 +31,6 @@
 //	    return nil
 //	})
 //
-// InstrumentFromDefinition reads what a definition record says about an
-// instrument, or an option contract, with a plain form of it for display.
-//
 // The package is plain Go. It starts no goroutine and never reads the wall
 // clock, so it behaves the same natively and as WebAssembly, and a test of it
 // is exact.

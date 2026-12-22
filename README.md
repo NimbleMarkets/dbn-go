@@ -277,7 +277,6 @@ batch, err := player.Poll(now, 10_000, func(rec *dbn_replay.Record) error {
  * **Looping.** With `LoopStart` and `LoopEnd` the player starts again at the end of the window with every timestamp carried forward by the window's length, so a display never stops and time never goes back. `Record.Pass` changes when it does.
  * **`Symbols`** resolves instrument IDs through each stream's metadata and through `SymbolMappingMsg` records inside it. Lookups are by stream as well as ID, because two datasets can use the same ID for different instruments.
  * **`Source`** reads one stream and hands out its records in DBN version 3 layout whatever version the stream is, so one decoder serves every file.
- * **`InstrumentFromDefinition`** reads tick size, multiplier and currency from a definition record, and for an option its underlying, expiration, strike and side. `Instrument.Display` gives a plain form such as `NDAQ 2026-12-18 92.5 put`.
 
 ### Price levels
 
