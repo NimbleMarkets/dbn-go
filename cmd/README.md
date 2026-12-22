@@ -49,11 +49,11 @@ Output formats (`--format/-f`):
 | Format | Output |
 | --- | --- |
 | `glyph` (default) | A text chart in the terminal: an interactive viewer that refits on resize, or printed once with `--print` (or when output is not a terminal) |
-| `raster` | An image chart in the terminal (Kitty graphics where supported, else half-block glyphs), or a PNG with `--output chart.png` (`-o -` writes it to stdout) |
+| `raster` | An image chart in the terminal (Kitty, Sixel, or iTerm2 graphics where supported, else half-block glyphs), or a PNG with `--output chart.png` (`-o -` writes it to stdout) |
 | `echarts` | An [Apache ECharts](https://echarts.apache.org) chart: a standalone HTML page, or the option as `.js` or `.json` by the `--output` suffix |
 | `flint` | The flint `ChartAssemblyInput` document, for `flint-tui` and other flint tools |
 
-In the interactive viewer, `r` toggles text/raster rendering, `g` toggles Kitty graphics/glyphs, and `q` quits.
+In the interactive viewer, `r` toggles text/raster rendering, `g` toggles graphics/glyphs, and `q` quits.
 
 Choose the records with `--symbol/-s`, `--instrument-id/-i`, `--start`, `--end`, `--limit/-n`, and `--trades`.  Times are RFC 3339, `YYYY-MM-DD`, or epoch nanoseconds, in UTC unless zoned.  Records are indexed by `ts_recv` where they have one (as Databento's DataFrames are), else `ts_event`.  Choose what to plot with `--field/-F` (e.g. `-F mid,spread`) and `--chart candle|line`.  Long series are downsampled (candles merged) to `--max-points` per series.  With `--volume/-V`, ECharts candlesticks get a volume panel, and the tooltip shows each bar's volume; the terminal renderers have no volume panel yet.
 
@@ -72,12 +72,12 @@ and --limit to choose which records.
 
 Output formats:
   glyph    a text chart in the terminal (interactive; --print for once)
-  raster   an image chart in the terminal (Kitty graphics, or half-block
-           glyphs), or a PNG file with --output
+  raster   an image chart in the terminal (Kitty, Sixel, or iTerm2
+           graphics, or half-block glyphs), or a PNG file with --output
   echarts  an Apache ECharts page (HTML), script (.js), or option (.json)
   flint    the flint chart document, for flint-tui and other flint tools
 
-In the interactive viewer, 'r' toggles text/raster, 'g' toggles Kitty
+In the interactive viewer, 'r' toggles text/raster, 'g' toggles
 graphics/glyphs, and 'q' quits.
 
 Usage:

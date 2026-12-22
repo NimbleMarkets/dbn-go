@@ -13,7 +13,6 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
-	"runtime/debug"
 	"strings"
 	"testing"
 
@@ -409,23 +408,10 @@ func TestEChartsOptionShowsTimesInUTC(t *testing.T) {
 	}
 }
 
-// flintWithoutTimeAxis is the flint-ntcharts release whose image renderer has
-// no time axis: it plots a line chart's timestamps as its values, and draws
-// every candlestick flat at its open. Its next release draws both.
-const flintWithoutTimeAxis = "v0.3.1"
-
 // samplePNG writes a built-in sample as a 1200×700 PNG, as -f raster -o does,
-// and returns the image. It skips the test where the flint-ntcharts in the
-// build cannot draw one.
+// and returns the image.
 func samplePNG(t *testing.T, id string) image.Image {
 	t.Helper()
-	if info, ok := debug.ReadBuildInfo(); ok {
-		for _, dep := range info.Deps {
-			if dep.Path == "github.com/NimbleMarkets/flint-ntcharts" && dep.Replace == nil && dep.Version == flintWithoutTimeAxis {
-				t.Skipf("flint-ntcharts %s draws this wrong; it is fixed in its next release", dep.Version)
-			}
-		}
-	}
 	dir := t.TempDir()
 	for _, sf := range sampleFiles {
 		if sf.ID != id {

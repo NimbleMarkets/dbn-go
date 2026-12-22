@@ -59,12 +59,12 @@ and --limit to choose which records.
 
 Output formats:
   glyph    a text chart in the terminal (interactive; --print for once)
-  raster   an image chart in the terminal (Kitty graphics, or half-block
-           glyphs), or a PNG file with --output
+  raster   an image chart in the terminal (Kitty, Sixel, or iTerm2
+           graphics, or half-block glyphs), or a PNG file with --output
   echarts  an Apache ECharts page (HTML), script (.js), or option (.json)
   flint    the flint chart document, for flint-tui and other flint tools
 
-In the interactive viewer, 'r' toggles text/raster, 'g' toggles Kitty
+In the interactive viewer, 'r' toggles text/raster, 'g' toggles
 graphics/glyphs, and 'q' quits.`,
 	Example: `  dbn-go-chart ohlcv-1d.dbn.zst
   dbn-go-chart -s AAPL --start 2024-01-02 --end 2024-01-03 trades.dbn

@@ -61,13 +61,13 @@ Choose the output with `--format/-f`.
 | Format | Output |
 | --- | --- |
 | `glyph` (default) | A text chart in the terminal. It opens an interactive viewer that refits when the terminal is resized. With `--print`, or when the output is not a terminal, it is printed once. |
-| `raster` | An image chart in the terminal, drawn with Kitty graphics where the terminal supports them and with half-block glyphs where it does not. With `--output chart.png` it writes a PNG, and with `-o -` it writes the PNG to stdout. |
+| `raster` | An image chart in the terminal, drawn with Kitty, Sixel, or iTerm2 graphics where the terminal supports one of them and with half-block glyphs where it does not. With `--output chart.png` it writes a PNG, and with `-o -` it writes the PNG to stdout. |
 | `echarts` | An [Apache ECharts](https://echarts.apache.org) chart. It writes a standalone HTML page, or the chart option alone when the `--output` name ends in `.js` or `.json`. |
 | `flint` | The flint chart document, for `flint-tui` and other [flint](https://github.com/NimbleMarkets/flint-ntcharts) tools. |
 
 `--width/-W` and `--height/-H` set the size: in cells for terminal output, in pixels for a PNG or a web page.
 
-In the interactive viewer, `r` switches between text and image drawing, `g` switches between Kitty graphics and glyphs, and `q` quits.
+In the interactive viewer, `r` switches between text and image drawing, `g` switches between terminal graphics and glyphs, and `q` quits.
 
 ## Choosing Records
 
