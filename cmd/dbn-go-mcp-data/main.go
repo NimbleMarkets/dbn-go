@@ -26,8 +26,6 @@ import (
 ///////////////////////////////////////////////////////////////////////////////
 
 const (
-	mcpServerVersion = "0.0.1"
-
 	defaultSSEHostPort          = "127.0.0.1:8889"
 	defaultMaxCost              = 1.0     // $1.00
 	defaultMaxSessionCost       = 10.0    // $10.00
@@ -152,7 +150,7 @@ func main() {
 	config.CacheDir = expandHome(config.CacheDir)
 
 	config.Name = "dbn-go-mcp-data"
-	config.Version = mcpServerVersion
+	config.Version = version.Get()
 
 	// Set up logging
 	logWriter := os.Stderr // default is stderr

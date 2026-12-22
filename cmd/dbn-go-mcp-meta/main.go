@@ -22,8 +22,6 @@ import (
 ///////////////////////////////////////////////////////////////////////////////
 
 const (
-	mcpServerVersion = "0.0.1"
-
 	defaultSSEHostPort = "127.0.0.1:8889"
 
 	// serverInstructions is sent to LLM clients during MCP initialization.
@@ -121,7 +119,7 @@ func main() {
 	}
 
 	config.Name = "dbn-go-mcp-meta"
-	config.Version = mcpServerVersion
+	config.Version = version.Get()
 
 	// Set up logging
 	logWriter := os.Stderr // default is stderr
