@@ -175,6 +175,10 @@ type CacheManifest struct {
 	// DbnSHA256 is the hex SHA-256 of the DBN file retained beside the Parquet
 	// file (see dbnPath). Empty when no DBN was kept.
 	DbnSHA256 string `json:"dbn_sha256,omitempty"`
+	// Partial is true when Databento served only part of what was asked, and
+	// Warnings are its notices about the request, which usually say why.
+	Partial  bool     `json:"partial,omitempty"`
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 // dbnPath returns the path of the retained zstd DBN source for a given
@@ -1080,6 +1084,10 @@ type CacheFileInfo struct {
 	// DbnSizeBytes is the size of the retained DBN source, zero when none is kept.
 	DbnSizeBytes         int64 `json:"dbn_size_bytes,omitempty"`
 	ParquetWriterVersion int   `json:"parquet_writer_version,omitempty"`
+	// Partial is true when Databento served only part of what was asked, and
+	// Warnings are its notices about the request, which usually say why.
+	Partial  bool     `json:"partial,omitempty"`
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 // CacheEntry describes a cached dataset/schema in the cache directory.
@@ -1141,6 +1149,8 @@ func (s *Server) listCacheEntries() []CacheEntry {
 					fi.RecordCount = manifest.RecordCount
 					fi.Cost = manifest.Cost
 					fi.ParquetWriterVersion = manifest.ParquetWriterVersion
+					fi.Partial = manifest.Partial
+					fi.Warnings = manifest.Warnings
 				}
 				files = append(files, fi)
 			}

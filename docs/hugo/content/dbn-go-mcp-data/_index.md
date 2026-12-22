@@ -175,6 +175,8 @@ Fetches market data from Databento and caches it locally as Parquet. Returns met
 
 A query that is already cached is answered from the cache and is not billed. Pass `force` to fetch it again.
 
+Databento can serve only part of a range, such as when it begins before a symbol first traded. The part there is gets cached like any other data, and the result has `"partial": true` with Databento's reason in `warnings`. Later answers from the cache say the same, and so does `list_cache`.
+
 Every schema is supported: `mbo`, `mbp-1`, `mbp-10`, `tbbo`, `trades`, `ohlcv-1s`, `ohlcv-1m`, `ohlcv-1h`, `ohlcv-1d`, `ohlcv-eod`, `definition`, `statistics`, `status`, `imbalance`, `cmbp-1`, `cbbo-1s`, `cbbo-1m`, `tcbbo`, `bbo-1s` and `bbo-1m`. The full-depth schemas, `mbo` and `mbp-10`, are by far the largest and most costly to download; the spending limits apply to them as to any other, and `--deny '*/mbo'` keeps one from being downloaded at all (see [Allowing and Denying Datasets and Schemas](#allowing-and-denying-datasets-and-schemas)).
 
 **Parameters:**

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -34,13 +35,17 @@ type fetchRangeQuery struct {
 }
 
 type fetchRangeResult struct {
-	Status      string          `json:"status"`
-	ViewName    string          `json:"view_name"`
-	ParquetPath string          `json:"parquet_path"`
-	FileSize    int64           `json:"file_size"`
-	RecordCount int64           `json:"record_count"`
-	Cost        float64         `json:"cost"`
-	Query       fetchRangeQuery `json:"query"`
+	Status      string  `json:"status"`
+	ViewName    string  `json:"view_name"`
+	ParquetPath string  `json:"parquet_path"`
+	FileSize    int64   `json:"file_size"`
+	RecordCount int64   `json:"record_count"`
+	Cost        float64 `json:"cost"`
+	// Partial is true when Databento served only part of what was asked, and
+	// Warnings are its notices about the request, which usually say why.
+	Partial  bool            `json:"partial,omitempty"`
+	Warnings []string        `json:"warnings,omitempty"`
+	Query    fetchRangeQuery `json:"query"`
 }
 
 // fetchOutcome is the result of one fetch_range call that requests may share.
@@ -161,7 +166,7 @@ func (s *Server) countParquetRecords(parquetPath string) (int64, error) {
 }
 
 func (s *Server) fetchRangeResultText(status, viewName, parquetPath string, fileSize, recordCount int64, cost float64,
-	p *mcp_meta.CommonParams, symbolsStr string,
+	said dbn_hist.ResponseInfo, p *mcp_meta.CommonParams, symbolsStr string,
 ) (string, error) {
 	result := fetchRangeResult{
 		Status:      status,
@@ -170,6 +175,8 @@ func (s *Server) fetchRangeResultText(status, viewName, parquetPath string, file
 		FileSize:    fileSize,
 		RecordCount: recordCount,
 		Cost:        cost,
+		Partial:     said.Partial,
+		Warnings:    said.Warnings,
 		Query: fetchRangeQuery{
 			Dataset: p.Dataset,
 			Schema:  p.SchemaStr,
@@ -190,6 +197,10 @@ func (s *Server) fetchRangeResultText(status, viewName, parquetPath string, file
 func (s *Server) cachedFetchRangeResult(parquetPath, viewName string, p *mcp_meta.CommonParams, symbolsStr string, want CacheManifest, force bool) (string, bool, error) {
 	s.mu.Lock()
 	info, err := s.lookupCacheEntry(parquetPath, want, force)
+	var said dbn_hist.ResponseInfo // when the data was fetched
+	if manifest := readManifest(parquetPath); manifest != nil {
+		said = dbn_hist.ResponseInfo{Partial: manifest.Partial, Warnings: manifest.Warnings}
+	}
 	s.mu.Unlock()
 	if errors.Is(err, errUnverifiedEntry) {
 		return "", false, fmt.Errorf("failed to look up cache entry: %w; call fetch_range with force=true to fetch the data again (billed) and replace it", err)
@@ -206,7 +217,7 @@ func (s *Server) cachedFetchRangeResult(parquetPath, viewName string, p *mcp_met
 		// A damaged file must not look like a range that holds no records.
 		return "", false, fmt.Errorf("cached file %s cannot be read: %w; call fetch_range with force=true to fetch the data again (billed) and replace it", filepath.Base(parquetPath), err)
 	}
-	text, err := s.fetchRangeResultText("cache_hit", viewName, parquetPath, info.Size(), recordCount, 0.0, p, symbolsStr)
+	text, err := s.fetchRangeResultText("cache_hit", viewName, parquetPath, info.Size(), recordCount, 0.0, said, p, symbolsStr)
 	if err != nil {
 		return "", false, err
 	}
@@ -214,6 +225,58 @@ func (s *Server) cachedFetchRangeResult(parquetPath, viewName string, p *mcp_met
 	s.Logger.Info("fetch_range cache_hit", "dataset", p.Dataset, "schema", p.SchemaStr,
 		"symbols", len(p.Symbols), "start", p.StartStr, "end", p.EndStr, "records", recordCount)
 	return text, true, nil
+}
+
+// storeRange downloads the range that want describes, stores it in the cache at
+// parquetPath, and returns the result text of the fetch. download writes the
+// range to its argument as zstd DBN and returns what the API said of it. The
+// caller sets want.Cost.
+func (s *Server) storeRange(p *mcp_meta.CommonParams, viewName, parquetPath, symbolsStr string, want CacheManifest, force bool,
+	download func(io.Writer) (dbn_hist.ResponseInfo, error),
+) (string, error) {
+	tmpFile, err := os.CreateTemp("", "dbn-*.dbn.zst")
+	if err != nil {
+		return "", fmt.Errorf("failed to create temp file: %w", err)
+	}
+	tmpPath := tmpFile.Name()
+	defer os.Remove(tmpPath)
+
+	said, err := download(tmpFile)
+	if said.Partial || len(said.Warnings) != 0 {
+		s.Logger.Warn("fetch_range: Databento commented on the request", "dataset", p.Dataset, "schema", p.SchemaStr,
+			"start", p.StartStr, "end", p.EndStr, "partial", said.Partial, "warnings", said.Warnings)
+	}
+	if err != nil {
+		_ = tmpFile.Close()
+		return "", fmt.Errorf("failed to get range: %w", err)
+	}
+	if err := tmpFile.Close(); err != nil {
+		return "", fmt.Errorf("failed to close temp file: %w", err)
+	}
+
+	// A partial range is kept, since it has been paid for. The manifest says
+	// that it is one.
+	want.Partial, want.Warnings = said.Partial, said.Warnings
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.storeFetchLocked(tmpPath, parquetPath, &want, force); err != nil {
+		return "", err
+	}
+
+	var fileSize int64
+	if info, err := os.Stat(parquetPath); err == nil {
+		fileSize = info.Size()
+	}
+
+	text, err := s.fetchRangeResultText("cached", viewName, parquetPath, fileSize, want.RecordCount, want.Cost, said, p, symbolsStr)
+	if err != nil {
+		return "", err
+	}
+
+	s.Logger.Info("fetch_range", "dataset", p.Dataset, "schema", p.SchemaStr, "symbols", len(p.Symbols),
+		"start", p.StartStr, "end", p.EndStr, "cost", want.Cost, "records", want.RecordCount, "size", fileSize)
+	return text, nil
 }
 
 func (s *Server) fetchRangeHandler(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -294,47 +357,11 @@ func (s *Server) fetchRangeHandler(ctx context.Context, request mcp.CallToolRequ
 			StypeIn:      p.StypeIn,
 			StypeOut:     stypeOut,
 		}
-		rangeData, err := dbn_hist.GetRange(s.GetApiKey(), jobParams)
-		if err != nil {
-			return "", fmt.Errorf("failed to get range: %w", err)
-		}
-
-		tmpFile, err := os.CreateTemp("", "dbn-*.dbn.zst")
-		if err != nil {
-			return "", fmt.Errorf("failed to create temp file: %w", err)
-		}
-		tmpPath := tmpFile.Name()
-		defer os.Remove(tmpPath)
-
-		if _, err := tmpFile.Write(rangeData); err != nil {
-			_ = tmpFile.Close()
-			return "", fmt.Errorf("failed to write temp file: %w", err)
-		}
-		if err := tmpFile.Close(); err != nil {
-			return "", fmt.Errorf("failed to close temp file: %w", err)
-		}
-
-		s.mu.Lock()
-		defer s.mu.Unlock()
 		want.Cost = cost
-		if err := s.storeFetchLocked(tmpPath, parquetPath, &want, force); err != nil {
-			return "", err
-		}
-		recordCount := want.RecordCount
-
-		var fileSize int64
-		if info, err := os.Stat(parquetPath); err == nil {
-			fileSize = info.Size()
-		}
-
-		text, err := s.fetchRangeResultText("cached", viewName, parquetPath, fileSize, recordCount, cost, p, symbolsStr)
-		if err != nil {
-			return "", err
-		}
-
-		s.Logger.Info("fetch_range", "dataset", p.Dataset, "schema", p.SchemaStr, "symbols", len(p.Symbols),
-			"start", p.StartStr, "end", p.EndStr, "cost", cost, "records", recordCount, "size", fileSize)
-		return text, nil
+		return s.storeRange(p, viewName, parquetPath, symbolsStr, want, force, func(w io.Writer) (dbn_hist.ResponseInfo, error) {
+			_, info, err := dbn_hist.GetRangeToWriterWithInfo(s.GetApiKey(), jobParams, w)
+			return info, err
+		})
 	})
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil

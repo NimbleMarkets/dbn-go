@@ -93,7 +93,7 @@ func (s *Server) RegisterDataTools(mcpServer *mcp_server.MCPServer) {
 // the operator's rules, so that a model need not find them out by being
 // refused.
 func (s *Server) fetchRangeDescription() string {
-	description := "Fetches market data from Databento and caches it locally as Parquet. Returns metadata about the cached file (path, record count, size, view name). Use query_cache to query the data with SQL. CAUTION: This incurs Databento billing. Call get_cost first to check the cost. Every schema is supported; the full-depth schemas, mbo and mbp-10, are by far the largest and most costly."
+	description := "Fetches market data from Databento and caches it locally as Parquet. Returns metadata about the cached file (path, record count, size, view name). When Databento could serve only part of what was asked, the result has partial=true and the reason in warnings: treat the data as incomplete. Fetching it again is billed again. Use query_cache to query the data with SQL. CAUTION: This incurs Databento billing. Call get_cost first to check the cost. Every schema is supported; the full-depth schemas, mbo and mbp-10, are by far the largest and most costly."
 	if rules := s.rules.describe(); rules != "" {
 		description += " " + rules
 	}
