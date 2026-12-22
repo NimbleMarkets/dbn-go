@@ -72,13 +72,19 @@ func echartsOption(ctx context.Context, compile compileFunc, doc *flintInput, vo
 	if len(env.ECharts) == 0 || string(env.ECharts) == "null" {
 		return nil, nil, errors.New("the chart compiler returned no ECharts option")
 	}
-	option := tidyOption(compactTimeCategories(env.ECharts), w)
+	option := layOutOption(env.ECharts, w)
 	if volume && doc.Volumes != nil {
 		if option, err = addVolumePanel(option, doc.Volumes, h); err != nil {
 			return nil, nil, err
 		}
 	}
 	return option, env.Warnings, nil
+}
+
+// layOutOption puts right the layout of an option that flint compiled for a
+// chart w pixels wide.
+func layOutOption(option []byte, w int) []byte {
+	return tidyOption(compactTimeCategories(option), w)
 }
 
 // tidyOption puts right what flint's layout gets wrong for a chart drawn w

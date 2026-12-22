@@ -82,12 +82,45 @@ func output(cfg config, doc *flintInput, source string) error {
 
 // runViewer shows raw in flint's interactive chart window until the user quits.
 func runViewer(runner *compile.Runner, raw []byte, source string) error {
-	p := tea.NewProgram(tui.New(runner))
+	p := tea.NewProgram(tui.New(viewerCompiler{runner}))
 	go p.Send(tui.InputMsg{Raw: raw, Source: filepath.Base(source)})
 	if _, err := p.Run(); err != nil {
 		return fmt.Errorf("chart viewer: %w", err)
 	}
 	return nil
+}
+
+// viewerCompiler is the compiler of flint's chart window. The window draws the
+// ECharts option as the compiler gives it, so this one puts its layout right,
+// as echartsOption does for the other outputs.
+type viewerCompiler struct{ *compile.Runner }
+
+// CompileResult compiles input as the options say. The ECharts option of a
+// raster chart is laid out for the size that the window asked for. A text
+// chart, whose size is in cells, is as flint makes it.
+func (c viewerCompiler) CompileResult(ctx context.Context, input []byte, opts ...envelope.Option) (envelope.Result, error) {
+	sized, err := envelope.Apply(input, opts)
+	if err != nil {
+		return envelope.Result{}, err
+	}
+	var doc struct {
+		Renderer string `json:"renderer"`
+		Chart    struct {
+			BaseSize *flintSize `json:"baseSize"`
+		} `json:"chart_spec"`
+	}
+	if err := json.Unmarshal(sized, &doc); err != nil {
+		return envelope.Result{}, fmt.Errorf("invalid chart document: %w", err)
+	}
+	size := doc.Chart.BaseSize
+	if doc.Renderer != "raster" || size == nil {
+		return c.Runner.CompileResult(ctx, sized)
+	}
+	res, err := c.Runner.CompileResult(ctx, sized, envelope.WithCanvasSize(size.Width, size.Height))
+	if err == nil && res.ECharts != nil {
+		res.ECharts = layOutOption(res.ECharts, size.Width)
+	}
+	return res, err
 }
 
 // cellSize returns the terminal chart size: the flags, else the terminal's, else a default.

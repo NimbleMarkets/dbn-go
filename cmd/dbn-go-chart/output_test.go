@@ -13,11 +13,13 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/NimbleMarkets/dbn-go"
 	"github.com/NimbleMarkets/flint-ntcharts/compile"
+	"github.com/NimbleMarkets/flint-ntcharts/envelope"
 	"github.com/NimbleMarkets/flint-ntcharts/tui"
 )
 
@@ -484,4 +486,82 @@ func TestPNGCandlesticksRiseAndFall(t *testing.T) {
 	if red < 500 || green < 500 {
 		t.Errorf("the candles drew %d red and %d green pixels", red, green)
 	}
+}
+
+// The interactive viewer draws a chart as --output FILE.png does at the same
+// size: laid out the same, with the same labels. A text chart it draws as flint
+// makes it. Candlesticks are the chart that flint labels worst.
+func TestViewerDrawsWhatThePNGDoes(t *testing.T) {
+	const cols, rows, cellW, cellH = 100, 26, 10, 20
+	ctx := context.Background()
+	runner, err := compile.New(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer runner.Close(ctx)
+
+	data, err := sampleBars()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := prepare(bytes.NewReader(data), "sample", config{Format: formatRaster})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := p.Doc.marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	frame, err := tui.RenderFrame(viewerCompiler{runner}, raw, cols, rows, tui.FrameOptions{CellW: cellW, CellH: cellH})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if frame.Image == nil {
+		t.Fatalf("the viewer drew no image: %v", frame.Warnings)
+	}
+	out := filepath.Join(t.TempDir(), "chart.png")
+	if err := writePNG(ctx, runner, p.Doc, config{Output: out, Width: cols * cellW, Height: rows * cellH}); err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := png.Decode(bytes.NewReader(file))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if differ := differingPixels(frame.Image, want); differ != 0 {
+		t.Errorf("%d pixels of the viewer's chart differ from the PNG's", differ)
+	}
+
+	text := []envelope.Option{envelope.WithRenderer("text"), envelope.WithBaseSize(cols, rows)}
+	wantText, err := runner.CompileResult(ctx, raw, text...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotText, err := viewerCompiler{runner}.CompileResult(ctx, raw, text...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotText.Spec == nil || !reflect.DeepEqual(gotText, wantText) {
+		t.Error("the viewer's compiler changed a text chart")
+	}
+}
+
+// differingPixels counts the pixels of want that got does not match.
+func differingPixels(got, want image.Image) int {
+	differ := 0
+	bounds := want.Bounds()
+	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+		for x := bounds.Min.X; x < bounds.Max.X; x++ {
+			r1, g1, b1, a1 := got.At(x, y).RGBA()
+			r2, g2, b2, a2 := want.At(x, y).RGBA()
+			if r1 != r2 || g1 != g2 || b1 != b2 || a1 != a2 {
+				differ++
+			}
+		}
+	}
+	return differ
 }
