@@ -13,6 +13,10 @@ dist/
 # Generated Documentation
 /docs/man
 
+# Written by the release (.goreleaser.yaml). Unignored, they mark its builds as dirty
+/completions/
+/manpages/
+
 # Downloaded market data, which is licensed and must not be committed
 /downloads/
 
